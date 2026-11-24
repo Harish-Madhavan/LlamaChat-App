@@ -18,6 +18,7 @@ public interface ILLamaService : IDisposable
     bool IsModelLoaded { get; }
     string ModelName { get; }
     string ModelPath { get; }
+    int ContextSize { get; }
 
     Task LoadModelAsync(string modelPath, ModelParams parameters);
     void UnloadModel();

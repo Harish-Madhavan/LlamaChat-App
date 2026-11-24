@@ -16,6 +16,7 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _viewModel;
     private INotifyCollectionChanged? _subscribedChatMessages;
+    private DateTime _lastAutoScrollUtc = DateTime.MinValue;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -87,8 +88,12 @@ public partial class MainWindow : Window
 
     private void ChatListView_LayoutUpdated(object? sender, EventArgs e)
     {
-        if (_viewModel.IsGenerating)
+        // LayoutUpdated fires on every layout pass; throttle streaming
+        // auto-scroll so token updates don't thrash the ScrollViewer.
+        if (_viewModel.IsGenerating &&
+            (DateTime.UtcNow - _lastAutoScrollUtc).TotalMilliseconds >= 200)
         {
+            _lastAutoScrollUtc = DateTime.UtcNow;
             ScrollToBottom(force: false);
         }
     }
@@ -98,6 +103,7 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(new Action(() =>
         {
             if (_viewModel.ChatMessages.Count == 0) return;
+            if (VisualTreeHelper.GetChildrenCount(ChatListView) == 0) return;
 
             if (VisualTreeHelper.GetChild(ChatListView, 0) is Decorator border)
             {

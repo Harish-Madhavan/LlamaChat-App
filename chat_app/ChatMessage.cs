@@ -14,7 +14,22 @@ public class ChatMessage : ViewModelBase
     private GenerationMetrics _metrics;
     private bool _hasMetrics;
 
-    public string Author { get; set; } = string.Empty;
+    private string _author = string.Empty;
+
+    public string Author
+    {
+        get => _author;
+        set
+        {
+            if (SetProperty(ref _author, value))
+            {
+                OnPropertyChanged(nameof(IsUser));
+                OnPropertyChanged(nameof(IsAssistant));
+            }
+        }
+    }
+    public bool IsUser => string.Equals(_author, "User", StringComparison.OrdinalIgnoreCase);
+    public bool IsAssistant => string.Equals(_author, "Assistant", StringComparison.OrdinalIgnoreCase);
     public Brush AuthorBrush { get; set; } = Brushes.Black;
     public Brush BubbleBackground { get; set; } = Brushes.LightGray;
     public HorizontalAlignment Alignment { get; set; } = HorizontalAlignment.Left;
@@ -23,14 +38,7 @@ public class ChatMessage : ViewModelBase
     public string Text
     {
         get => _text;
-        set
-        {
-            if (_text != value)
-            {
-                _text = value;
-                OnPropertyChanged();
-            }
-        }
+        set => SetProperty(ref _text, value);
     }
 
     public bool IsEditing

@@ -15,6 +15,24 @@ public partial class App : Application
         var services = new ServiceCollection();
         ConfigureServices(services);
         _serviceProvider = services.BuildServiceProvider();
+
+        // Last-resort hook: an unhandled UI-thread exception (e.g. from a sync
+        // RelayCommand or binding) shows a dialog instead of silently killing
+        // the process and abandoning in-memory chat state.
+        DispatcherUnhandledException += (_, e) =>
+        {
+            System.Diagnostics.Debug.WriteLine($"Unhandled UI exception: {e.Exception}");
+            e.Handled = true;
+            try
+            {
+                MessageBox.Show(
+                    $"An unexpected error occurred:\n\n{e.Exception.Message}",
+                    "Unexpected Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            catch { }
+        };
     }
 
     private void ConfigureServices(IServiceCollection services)
@@ -23,6 +41,12 @@ public partial class App : Application
         services.AddSingleton<ILLamaService, LlamaService>();
         services.AddSingleton<IPdfService, PdfService>();
         services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingleton<IRagService, RagService>();
+        services.AddSingleton<ISettingsService, SettingsService>();
+        services.AddSingleton<IConversationStorageService, ConversationStorageService>();
+        services.AddSingleton<IAnalyticsService, AnalyticsService>();
+        services.AddSingleton<ISpeechService, SpeechService>();
+        services.AddSingleton<IThemeService, ThemeService>();
         
         // ViewModels
         services.AddSingleton<MainViewModel>();

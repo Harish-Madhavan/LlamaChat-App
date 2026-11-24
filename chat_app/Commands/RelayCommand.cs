@@ -15,6 +15,9 @@ public class RelayCommand : ICommand
         _canExecute = canExecute;
     }
 
+    /// <summary>Raised when the wrapped action throws. Lets hosts log or surface UI errors.</summary>
+    public event EventHandler<Exception>? ExecutionFailed;
+
     public event EventHandler? CanExecuteChanged
     {
         add => CommandManager.RequerySuggested += value;
@@ -23,5 +26,17 @@ public class RelayCommand : ICommand
 
     public bool CanExecute(object? parameter) => _canExecute == null || _canExecute(parameter);
 
-    public void Execute(object? parameter) => _execute(parameter);
+    public void Execute(object? parameter)
+    {
+        try
+        {
+            _execute(parameter);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"RelayCommand error: {ex}");
+            try { ExecutionFailed?.Invoke(this, ex); } catch { }
+            if (ExecutionFailed == null) throw;
+        }
+    }
 }

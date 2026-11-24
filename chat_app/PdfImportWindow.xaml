@@ -1,0 +1,60 @@
+<Window x:Class="LlamaChatApp.PdfImportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="Import PDF Options" Height="280" Width="360"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource WindowBackgroundBrush}"
+        BorderBrush="{DynamicResource BorderBrush}"
+        BorderThickness="1">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
+    </Window.Resources>
+    
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header Info -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,15">
+            <TextBlock Text="PDF IMPORT OPTIONS" FontWeight="Bold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4"/>
+            <TextBlock x:Name="FileNameText" Text="document.pdf" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="FileInfoText" Text="Pages: 0  |  Size: 0 KB  |  Est. Tokens: 0" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,2,0,0"/>
+        </StackPanel>
+
+        <!-- Selection Mode -->
+        <StackPanel Grid.Row="1" Margin="0,0,0,15">
+            <RadioButton x:Name="AllPagesRadio" Content="Import all pages" IsChecked="True" Checked="Radio_Checked" Margin="0,0,0,8" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="12.5"/>
+            <RadioButton x:Name="RangeRadio" Content="Import page range" Checked="Radio_Checked" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="12.5"/>
+        </StackPanel>
+
+        <!-- Page Range Inputs -->
+        <Grid Grid.Row="2" x:Name="RangeGrid" Margin="20,0,0,0" IsEnabled="False">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="50" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="50" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="From page:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="12"/>
+            <TextBox Grid.Column="1" x:Name="StartPageBox" Text="1" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="4,2" FontSize="12" Height="24"
+                     Background="{DynamicResource ControlBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}" BorderBrush="{DynamicResource ControlBorderBrush}"/>
+            <TextBlock Grid.Column="2" Text="to:" VerticalAlignment="Center" Margin="10,0,8,0" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="12"/>
+            <TextBox Grid.Column="3" x:Name="EndPageBox" Text="1" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="4,2" FontSize="12" Height="24"
+                     Background="{DynamicResource ControlBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}" BorderBrush="{DynamicResource ControlBorderBrush}"/>
+        </Grid>
+
+        <!-- Action Buttons -->
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button Content="Cancel" Click="Cancel_Click" Width="80" Height="28" Margin="0,0,10,0" FontSize="12" />
+            <Button Content="Import" Click="Import_Click" Style="{StaticResource AccentButtonStyle}" Width="80" Height="28" FontSize="12" IsDefault="True"/>
+        </StackPanel>
+    </Grid>
+</Window>

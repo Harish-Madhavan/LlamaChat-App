@@ -28,8 +28,14 @@
 
         <!-- Message Context Menu -->
         <ContextMenu x:Key="MessageContextMenu" DataContext="{Binding Path=PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="Read Aloud"
+                      Command="{Binding SpeakMessageCommand}"
+                      CommandParameter="{Binding Path=PlacementTarget.DataContext.Text, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
             <MenuItem Header="Regenerate"
                       Command="{Binding RegenerateResponseCommand}"
+                      CommandParameter="{Binding Path=PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+            <MenuItem Header="Fork Chat from Here"
+                      Command="{Binding ForkChatCommand}"
                       CommandParameter="{Binding Path=PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
             <MenuItem Header="Copy"
                       Command="{Binding CopyMessageCommand}"
@@ -46,10 +52,12 @@
     <Window.InputBindings>
         <KeyBinding Key="N" Modifiers="Control" Command="{Binding NewConversationCommand}" />
         <KeyBinding Key="W" Modifiers="Control" Command="{Binding CloseConversationCommand}" CommandParameter="{Binding CurrentConversation}" />
+        <KeyBinding Key="D" Modifiers="Control" Command="{Binding CloneConversationCommand}" CommandParameter="{Binding CurrentConversation}" />
         <KeyBinding Key="O" Modifiers="Control" Command="{Binding LoadModelCommand}" />
         <KeyBinding Key="U" Modifiers="Control" Command="{Binding UnloadModelCommand}" />
         <KeyBinding Key="R" Modifiers="Control" Command="{Binding ReloadModelCommand}" />
         <KeyBinding Key="L" Modifiers="Control" Command="{Binding ClearChatCommand}" />
+        <KeyBinding Key="Escape" Command="{Binding StopGenerationCommand}" />
     </Window.InputBindings>
 
     <Grid>
@@ -70,8 +78,9 @@
                 <MenuItem Header="_Unload Model" Command="{Binding UnloadModelCommand}" InputGestureText="Ctrl+U" />
                 <MenuItem Header="_Reload / Apply Settings" Command="{Binding ReloadModelCommand}" InputGestureText="Ctrl+R" />
                 <Separator Background="{DynamicResource BorderBrush}" />
-                <MenuItem Header="_Export Conversation..." Command="{Binding ExportConversationCommand}" />
-                <MenuItem Header="_Import Conversation..." Command="{Binding ImportConversationCommand}" />
+                <MenuItem Header="_Export Conversation (JSON)..." Command="{Binding ExportConversationCommand}" />
+                <MenuItem Header="Export to _Markdown (.md)..." Command="{Binding ExportConversationMarkdownCommand}" />
+                <MenuItem Header="_Import Conversation (JSON)..." Command="{Binding ImportConversationCommand}" />
                 <Separator Background="{DynamicResource BorderBrush}" />
                 <MenuItem Header="_Clear Chat" Command="{Binding ClearChatCommand}" InputGestureText="Ctrl+L" />        
                 <Separator Background="{DynamicResource BorderBrush}" />
@@ -93,7 +102,27 @@
 
                 <!-- Tabs row -->
                 <DockPanel Grid.Row="0" LastChildFill="True">
-                    <Button DockPanel.Dock="Right" Content="＋ New Chat" Padding="12,4" Command="{Binding NewConversationCommand}" />
+                    <Button DockPanel.Dock="Right" Content="＋ New Chat" Padding="12,4" Command="{Binding NewConversationCommand}" Margin="10,0,0,0" />
+                    <Grid DockPanel.Dock="Right" Width="160" Height="26" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBox x:Name="SearchBox" Text="{Binding ConversationSearchText, UpdateSourceTrigger=PropertyChanged}" 
+                                 Background="{DynamicResource ControlBackgroundBrush}"
+                                 Foreground="{DynamicResource PrimaryTextBrush}"
+                                 BorderBrush="{DynamicResource ControlBorderBrush}"
+                                 Padding="22,0,6,0" FontSize="11.5" VerticalContentAlignment="Center"/>
+                        <TextBlock Text="🔍" IsHitTestVisible="False" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="10" Margin="7,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left" Opacity="0.6"/>
+                        <TextBlock Text="Search chats..." IsHitTestVisible="False" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" Margin="22,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
                     <TabControl ItemsSource="{Binding Conversations}"
                                 SelectedItem="{Binding CurrentConversation, Mode=TwoWay}"
                                 Height="34"
@@ -103,6 +132,21 @@
                         <TabControl.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Rename Chat..." 
+                                                      Command="{Binding DataContext.RenameConversationCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
+                                                      CommandParameter="{Binding}"/>
+                                            <MenuItem Header="Duplicate / Clone Chat" 
+                                                      Command="{Binding DataContext.CloneConversationCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
+                                                      CommandParameter="{Binding}"
+                                                      InputGestureText="Ctrl+D"/>
+                                            <Separator />
+                                            <MenuItem Header="Close Chat" 
+                                                      Command="{Binding DataContext.CloseConversationCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
+                                                      CommandParameter="{Binding}"/>
+                                        </ContextMenu>
+                                    </StackPanel.ContextMenu>
                                     <TextBlock Text="{Binding Title}" VerticalAlignment="Center" FontSize="12.5" Margin="4,0,8,0"/>
                                     <Button Content="✕" Style="{StaticResource CloseTabButtonStyle}"
                                             Command="{Binding DataContext.CloseConversationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -144,120 +188,363 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="SYSTEM INSTRUCTIONS" FontWeight="Bold" FontSize="10" Margin="2,0,0,4" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                <Grid Grid.Row="0" Margin="2,0,2,6">
+                    <TextBlock Text="SYSTEM INSTRUCTIONS" FontWeight="Bold" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <ComboBox Width="160" Height="22" FontSize="11"
+                                  ItemsSource="{Binding PromptPresets}" SelectedItem="{Binding SelectedPreset}" 
+                                  Background="{DynamicResource ControlBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
+                                  BorderThickness="1" BorderBrush="{DynamicResource ControlBorderBrush}"/>
+                        <Button Content="💾" Width="22" Height="22" Margin="6,0,0,0" Padding="0" FontSize="11" ToolTip="Save current prompt as custom preset"
+                                Command="{Binding SaveCustomPresetCommand}" Focusable="False"/>
+                        <Button Content="🗑️" Width="22" Height="22" Margin="6,0,0,0" Padding="0" FontSize="11" ToolTip="Delete selected custom preset"
+                                Command="{Binding DeleteCustomPresetCommand}" Focusable="False"/>
+                    </StackPanel>
+                </Grid>
                 <TextBox Grid.Row="1" Text="{Binding SystemPrompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
-                         MinLines="1" MaxLines="3" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
-                         BorderThickness="0" Background="Transparent" Padding="0,2,0,0" FontSize="12.5"/>
+                          MinLines="1" MaxLines="3" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                          BorderThickness="0" Background="Transparent" Padding="0,2,0,0" FontSize="12.5"/>
             </Grid>
         </Border>
 
-        <!-- Chat View Area -->
-        <ListView x:Name="ChatListView" Grid.Row="3" Margin="15,6,15,12"
-                  ItemsSource="{Binding ChatMessages}"
-                  BorderThickness="0"
-                  Background="Transparent"
-                  HorizontalContentAlignment="Stretch"
-                  ScrollViewer.CanContentScroll="True"
-                  VirtualizingPanel.IsVirtualizing="True"
-                  VirtualizingPanel.VirtualizationMode="Recycling"
-                  VirtualizingPanel.ScrollUnit="Pixel"
-                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                  LayoutUpdated="ChatListView_LayoutUpdated">
-            <ListView.ItemContainerStyle>
-                <Style TargetType="ListViewItem">
-                    <Setter Property="Focusable" Value="False"/>
-                    <Setter Property="Background" Value="Transparent" />
-                    <Setter Property="Margin" Value="0,2" />
-                    <Setter Property="Padding" Value="0" />
-                    <Setter Property="BorderThickness" Value="0" />
-                </Style>
-            </ListView.ItemContainerStyle>
-            <ListView.ItemTemplate>
-                <DataTemplate DataType="{x:Type local:ChatMessage}">
-                    <Grid Margin="0,4">
-                        <StackPanel HorizontalAlignment="{Binding Alignment}" MaxWidth="750">
-                            <!-- Header metadata -->
-                            <DockPanel LastChildFill="True" Margin="6,0,6,3" Opacity="0.85">
-                                <TextBlock Text="{Binding Timestamp, StringFormat='{}{0:HH:mm}'}"
-                                           DockPanel.Dock="Right"
-                                           Foreground="{DynamicResource SecondaryTextBrush}"
-                                           FontSize="10"
-                                           VerticalAlignment="Bottom"
-                                           Margin="8,0,0,0"/>
-                                <TextBlock Text="{Binding Author}"
-                                           Foreground="{Binding AuthorBrush}"
-                                           FontSize="11.5"
-                                           FontWeight="SemiBold"/>
-                            </DockPanel>
+        <!-- Chat Area (incorporates Chat view and RAG Inspector) -->
+        <Grid Grid.Row="3" Margin="15,6,15,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-                            <!-- Chat bubble border with custom trigger colors -->
-                            <Border x:Name="bubbleBorder" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Background" Value="{DynamicResource AssistantBubbleBackgroundBrush}" />
-                                        <Setter Property="TextBlock.Foreground" Value="{DynamicResource AssistantBubbleTextBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Author}" Value="User">
-                                                <Setter Property="Background" Value="{DynamicResource UserBubbleBackgroundBrush}" />
-                                                <Setter Property="TextBlock.Foreground" Value="{DynamicResource UserBubbleTextBrush}" />
-                                                <Setter Property="BorderThickness" Value="0" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Author}" Value="System">
-                                                <Setter Property="Background" Value="Transparent" />
-                                                <Setter Property="BorderThickness" Value="0" />
-                                                <Setter Property="TextBlock.Foreground" Value="{DynamicResource SecondaryTextBrush}" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Author}" Value="Error">
-                                                <Setter Property="Background" Value="Transparent" />
-                                                <Setter Property="BorderThickness" Value="0" />
-                                                <Setter Property="TextBlock.Foreground" Value="#FF453A" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <Grid>
-                                    <StackPanel>
-                                        <Border Background="Transparent"
-                                                Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                ContextMenu="{StaticResource MessageContextMenu}"
-                                                PreviewMouseRightButtonUp="ChatBubble_PreviewMouseRightButtonUp">
+            <!-- Chat ListView -->
+            <ListView x:Name="ChatListView" Grid.Column="0"
+                      ItemsSource="{Binding ChatMessages}"
+                      BorderThickness="0"
+                      Background="Transparent"
+                      HorizontalContentAlignment="Stretch"
+                      ScrollViewer.CanContentScroll="True"
+                      VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling"
+                      VirtualizingPanel.ScrollUnit="Pixel"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      LayoutUpdated="ChatListView_LayoutUpdated">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="Focusable" Value="False"/>
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="Margin" Value="0,2" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="BorderThickness" Value="0" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate DataType="{x:Type local:ChatMessage}">
+                        <Grid Margin="0,4">
+                            <StackPanel HorizontalAlignment="{Binding Alignment}" MaxWidth="750">
+                                <!-- Header metadata -->
+                                <DockPanel LastChildFill="True" Margin="6,0,6,3" Opacity="0.85">
+                                    <TextBlock Text="{Binding Timestamp, StringFormat='{}{0:HH:mm}'}"
+                                               DockPanel.Dock="Right"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               FontSize="10"
+                                               VerticalAlignment="Bottom"
+                                               Margin="8,0,0,0"/>
+                                    
+                                    <Button DockPanel.Dock="Right" Content="🔊" Width="18" Height="18" Padding="0" Margin="8,0,0,0"
+                                            VerticalAlignment="Center" Focusable="False" ToolTip="Read Aloud"
+                                            Command="{Binding DataContext.SpeakMessageCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding Text}">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource CloseTabButtonStyle}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Author}" Value="Assistant">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+
+                                    <TextBlock Text="{Binding Author}"
+                                               Foreground="{Binding AuthorBrush}"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"/>
+                                </DockPanel>
+
+                                <!-- Chat bubble border with custom trigger colors -->
+                                <Border x:Name="bubbleBorder" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{DynamicResource AssistantBubbleBackgroundBrush}" />
+                                            <Setter Property="TextBlock.Foreground" Value="{DynamicResource AssistantBubbleTextBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Author}" Value="User">
+                                                    <Setter Property="Background" Value="{DynamicResource UserBubbleBackgroundBrush}" />
+                                                    <Setter Property="TextBlock.Foreground" Value="{DynamicResource UserBubbleTextBrush}" />
+                                                    <Setter Property="BorderThickness" Value="0" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Author}" Value="System">
+                                                    <Setter Property="Background" Value="Transparent" />
+                                                    <Setter Property="BorderThickness" Value="0" />
+                                                    <Setter Property="TextBlock.Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Author}" Value="Error">
+                                                    <Setter Property="Background" Value="#FEE2E2" />
+                                                    <Setter Property="BorderBrush" Value="#FCA5A5" />
+                                                    <Setter Property="TextBlock.Foreground" Value="#991B1B" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <Grid>
+                                        <StackPanel>
+                                            <Border Background="Transparent"
+                                                    Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    ContextMenu="{StaticResource MessageContextMenu}"
+                                                    PreviewMouseRightButtonUp="ChatBubble_PreviewMouseRightButtonUp">
+                                                <Grid>
+                                                    <!-- Edit mode input -->
+                                                    <TextBox Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             Visibility="{Binding IsEditing, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                             Padding="12" Background="Transparent" BorderThickness="0" AcceptsReturn="True" FontSize="13.5" />
+                                                    
+                                                    <!-- Normal markdown text -->
+                                                    <md:MarkdownViewer Markdown="{Binding Text}"
+                                                                       Padding="12"
+                                                                       Background="Transparent"
+                                                                       Style="{StaticResource InverseVisibilityBasedOnIsEditing}"
+                                                                       Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                </Grid>
+                                            </Border>
+                                            
+                                            <!-- Metrics Display footer -->
+                                            <StackPanel Orientation="Horizontal" Margin="12,0,12,6" 
+                                                        Visibility="{Binding HasMetrics, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                        Opacity="0.65">
+                                                <TextBlock Text="{Binding Metrics.TokenCount, StringFormat='{}{0} tokens'}" FontSize="9.5" Margin="0,0,10,0" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                                <TextBlock Text="{Binding Metrics.ElapsedTime, StringFormat='{}{0:s\\.fff}s'}" FontSize="9.5" Margin="0,0,10,0" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                                <TextBlock Text="{Binding Metrics.TokensPerSecond, StringFormat='{}{0:F2} t/s'}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                            </StackPanel>
+
+                                            <!-- Edit Save/Cancel Actions -->
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,8,8" Visibility="{Binding IsEditing, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <Button Content="Save" Click="SaveEdit_Click" CommandParameter="{Binding}" Margin="0,0,6,0" Style="{StaticResource AccentButtonStyle}" Padding="10,4" />
+                                                <Button Content="Cancel" Click="CancelEdit_Click" CommandParameter="{Binding}" Padding="10,4" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <!-- Splitter: only visible when inspector is open -->
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                          Background="{DynamicResource BorderBrush}" Margin="8,0"
+                          Visibility="{Binding ShowInspector, Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+            <!-- RAG Inspector Sidebar: Collapsible -->
+            <Border Grid.Column="2" Width="320" Background="{DynamicResource SettingsBackgroundBrush}" 
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8"
+                    Visibility="{Binding ShowInspector, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Grid Margin="12,12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Title -->
+                    <DockPanel Grid.Row="0" LastChildFill="True" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource CloseTabButtonStyle}" 
+                                Command="{Binding ToggleInspectorCommand}" Width="16" Height="16" VerticalAlignment="Center"/>
+                        <TextBlock Text="INSPECTOR &amp; ANALYTICS" FontWeight="Bold" FontSize="10" 
+                                   Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <!-- Tab Switcher -->
+                    <Grid Grid.Row="1" Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        
+                        <Button Grid.Column="0" Content="🔍 Context" Command="{Binding SwitchInspectorTabCommand}" CommandParameter="RAG" Margin="0,0,4,0" Padding="0,6" FontSize="11.5" FontWeight="SemiBold">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedInspectorTab}" Value="RAG">
+                                            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                                            <Setter Property="BorderThickness" Value="0" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <Button Grid.Column="1" Content="📊 Stats" Command="{Binding SwitchInspectorTabCommand}" CommandParameter="Stats" Margin="4,0,0,0" Padding="0,6" FontSize="11.5" FontWeight="SemiBold">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedInspectorTab}" Value="Stats">
+                                            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                                            <Setter Property="BorderThickness" Value="0" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </Grid>
+
+                    <!-- Snippets List -->
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer.Style>
+                            <Style TargetType="ScrollViewer">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedInspectorTab}" Value="RAG">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ScrollViewer.Style>
+                        <StackPanel>
+                            <!-- Empty State -->
+                            <TextBlock Text="No documents attached or query context retrieved yet." 
+                                       TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11.5" Margin="0,10,0,0"
+                                       Visibility="{Binding HasRetrievedSnippets, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+
+                            <!-- Snippet Items -->
+                            <ItemsControl ItemsSource="{Binding RetrievedSnippets}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{DynamicResource CodeBlockBackgroundBrush}" 
+                                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" 
+                                                Margin="0,0,0,8" Padding="10,8">
                                             <Grid>
-                                                <!-- Edit mode input -->
-                                                <TextBox Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                         Visibility="{Binding IsEditing, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                         Padding="12" Background="Transparent" BorderThickness="0" AcceptsReturn="True" FontSize="13.5" />
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
                                                 
-                                                <!-- Normal markdown text -->
-                                                <md:MarkdownViewer Markdown="{Binding Text}"
-                                                                   Padding="12"
-                                                                   Background="Transparent"
-                                                                   Style="{StaticResource InverseVisibilityBasedOnIsEditing}"
-                                                                   Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                <!-- Score and Filename -->
+                                                <DockPanel Grid.Row="0" LastChildFill="True" Margin="0,0,0,6">
+                                                    <Border DockPanel.Dock="Right" Background="{DynamicResource AccentBrush}" CornerRadius="4" Padding="4,2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Score, StringFormat='{}{0:F2}'}" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource AccentForegroundBrush}"/>
+                                                    </Border>
+                                                    <Button DockPanel.Dock="Right" Content="📋 Copy" Margin="0,0,8,0" Padding="6,1" FontSize="9"
+                                                            Style="{StaticResource CloseTabButtonStyle}" VerticalAlignment="Center"
+                                                            Command="{Binding DataContext.CopySnippetCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding Text}" ToolTip="Copy this text snippet to clipboard"/>
+                                                    <TextBlock Text="{Binding SourceFileName}" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                                </DockPanel>
+
+                                                <!-- Snippet text content -->
+                                                <TextBlock Grid.Row="1" Text="{Binding Text}" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" LineHeight="15"/>
                                             </Grid>
                                         </Border>
-                                        
-                                        <!-- Metrics Display footer -->
-                                        <StackPanel Orientation="Horizontal" Margin="12,0,12,6" 
-                                                    Visibility="{Binding HasMetrics, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                    Opacity="0.65">
-                                            <TextBlock Text="{Binding Metrics.TokenCount, StringFormat='{}{0} tokens'}" FontSize="9.5" Margin="0,0,10,0" Foreground="{DynamicResource PrimaryTextBrush}"/>
-                                            <TextBlock Text="{Binding Metrics.ElapsedTime, StringFormat='{}{0:s\\.fff}s'}" FontSize="9.5" Margin="0,0,10,0" Foreground="{DynamicResource PrimaryTextBrush}"/>
-                                            <TextBlock Text="{Binding Metrics.TokensPerSecond, StringFormat='{}{0:F2} t/s'}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}"/>
-                                        </StackPanel>
-
-                                        <!-- Edit Save/Cancel Actions -->
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,8,8" Visibility="{Binding IsEditing, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                            <Button Content="Save" Click="SaveEdit_Click" CommandParameter="{Binding}" Margin="0,0,6,0" Style="{StaticResource AccentButtonStyle}" Padding="10,4" />
-                                            <Button Content="Cancel" Click="CancelEdit_Click" CommandParameter="{Binding}" Padding="10,4" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                         </StackPanel>
-                    </Grid>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
+                    </ScrollViewer>
+
+                    <!-- Performance Stats Panel -->
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer.Style>
+                            <Style TargetType="ScrollViewer">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedInspectorTab}" Value="Stats">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ScrollViewer.Style>
+                        <StackPanel Margin="0,5,0,0">
+                            <!-- Card Header / Section Title -->
+                            <DockPanel LastChildFill="True" Margin="0,0,0,10">
+                                <Button DockPanel.Dock="Right" Content="Clear History" Padding="6,2" FontSize="9"
+                                        Style="{StaticResource CloseTabButtonStyle}" VerticalAlignment="Center"
+                                        Command="{Binding ClearAnalyticsCommand}" ToolTip="Delete all analytics logs"/>
+                                <TextBlock Text="LIFETIME SUMMARY" FontWeight="Bold" FontSize="10" 
+                                           Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            
+                            <!-- Grid of stats cards -->
+                            <UniformGrid Columns="2" Margin="0,0,0,12">
+                                <!-- Card: Runs -->
+                                <Border Background="{DynamicResource CodeBlockBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="0,0,4,6" Padding="10,8">
+                                    <StackPanel>
+                                        <TextBlock Text="Total Runs" FontSize="10" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        <TextBlock Text="{Binding LifetimeTotalRuns}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                </Border>
+                                <!-- Card: Total Tokens -->
+                                <Border Background="{DynamicResource CodeBlockBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="4,0,0,6" Padding="10,8">
+                                    <StackPanel>
+                                        <TextBlock Text="Total Tokens" FontSize="10" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        <TextBlock Text="{Binding LifetimeTotalTokens}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                </Border>
+                                <!-- Card: Average TPS -->
+                                <Border Background="{DynamicResource CodeBlockBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="0,0,4,0" Padding="10,8">
+                                    <StackPanel>
+                                        <TextBlock Text="Avg Speed" FontSize="10" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        <TextBlock Text="{Binding LifetimeAverageTps, StringFormat='{}{0:F1} TPS'}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                </Border>
+                                <!-- Card: Peak TPS -->
+                                <Border Background="{DynamicResource CodeBlockBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="4,0,0,0" Padding="10,8">
+                                    <StackPanel>
+                                        <TextBlock Text="Peak Speed" FontSize="10" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        <TextBlock Text="{Binding LifetimeMaxTps, StringFormat='{}{0:F1} TPS'}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+
+                            <!-- Card: Total Inference Time -->
+                            <Border Background="{DynamicResource CodeBlockBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="0,0,0,12" Padding="10,8">
+                                <DockPanel>
+                                    <TextBlock Text="Total Generation Time" FontSize="10.5" Foreground="{DynamicResource SecondaryTextBrush}" DockPanel.Dock="Left" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding LifetimeTotalSeconds, StringFormat='{}{0:F1} seconds'}" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" DockPanel.Dock="Right" TextAlignment="Right"/>
+                                </DockPanel>
+                            </Border>
+
+                            <TextBlock Text="RECENT GENERATIONS" FontWeight="Bold" FontSize="10" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,5,0,8" />
+                            
+                            <!-- List of Runs -->
+                            <ItemsControl ItemsSource="{Binding RecentAnalyticsLogs}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{DynamicResource CodeBlockBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="0,0,0,6" Padding="10,8">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <DockPanel Grid.Row="0" LastChildFill="True">
+                                                    <TextBlock Text="{Binding TokensPerSecond, StringFormat='{}{0:F1} TPS'}" FontWeight="Bold" FontSize="11" Foreground="{DynamicResource AccentBrush}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding ModelName}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis"/>
+                                                </DockPanel>
+                                                <DockPanel Grid.Row="1" Margin="0,4,0,0">
+                                                    <TextBlock Text="{Binding Timestamp, StringFormat='{}{0:yyyy-MM-dd HH:mm}'}" FontSize="9.5" Foreground="{DynamicResource SecondaryTextBrush}" DockPanel.Dock="Left"/>
+                                                    <TextBlock Text="{Binding TokenCount, StringFormat='{}{0} tokens'}" FontSize="10" Foreground="{DynamicResource SecondaryTextBrush}" DockPanel.Dock="Right" TextAlignment="Right"/>
+                                                </DockPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
 
         <!-- User Input Bar -->
         <Grid Grid.Row="4" Margin="15,4,15,12" IsEnabled="{Binding IsModelLoaded}">
@@ -266,10 +553,17 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Button Grid.Column="0" Content="📎 Attach PDF" Margin="0,0,10,0" Padding="15,10" FontSize="13.5" FontWeight="SemiBold"
-                    Command="{Binding AttachPdfCommand}" IsEnabled="{Binding IsIdle}" ToolTip="Attach a PDF to automatically feed relevant parts into the context."/>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,10,0">
+                <Button Content="📎 Attach File" Padding="15,10" FontSize="13.5" FontWeight="SemiBold"
+                        Command="{Binding AttachPdfCommand}" IsEnabled="{Binding IsIdle}" ToolTip="Attach a PDF, Markdown, Text, or Code file to feed into the RAG context."/>
+                <ComboBox Width="135" Height="38" Margin="8,0,0,0" VerticalContentAlignment="Center" FontSize="12.5" FontWeight="SemiBold"
+                          ItemsSource="{Binding TemplateNames}" SelectedItem="{Binding SelectedTemplate, Mode=TwoWay}"
+                          IsEnabled="{Binding IsIdle}" ToolTip="Select a prompt template from the library."
+                          Background="{DynamicResource ControlBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"/>
+            </StackPanel>
 
             <TextBox x:Name="InputTextBox" Text="{Binding UserInputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
                      Grid.Column="1" 
@@ -302,48 +596,174 @@
                 </Button.Style>
             </Button>
             
-            <Button Grid.Column="3" Content="Send" Margin="10,0,0,0" Padding="25,10" FontSize="13.5" FontWeight="SemiBold"
+            <!-- Voice Dictation Button -->
+            <Button Grid.Column="3" Content="🎤" Margin="10,0,0,0" Padding="15,10" FontSize="13.5" FontWeight="SemiBold"
+                    IsEnabled="{Binding IsIdle}" Command="{Binding ToggleDictationCommand}" ToolTip="Toggle voice dictation (offline)">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsDictating}" Value="True">
+                                <Setter Property="Background" Value="#FEE2E2" />
+                                <Setter Property="Foreground" Value="#DC2626" />
+                                <Setter Property="BorderBrush" Value="#EF4444" />
+                                <Setter Property="BorderThickness" Value="1.5" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
+            
+            <Button Grid.Column="4" Content="Send" Margin="10,0,0,0" Padding="25,10" FontSize="13.5" FontWeight="SemiBold"
                     Style="{StaticResource AccentButtonStyle}" Command="{Binding SendMessageCommand}" IsDefault="True" Click="SendButton_Click"/>
         </Grid>
 
         <!-- Inference Settings Card Bar -->
-        <Border Grid.Row="5" Background="{DynamicResource SettingsBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" IsEnabled="{Binding IsIdle}" Padding="15,8">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">      
-                <TextBlock Text="Temperature:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>        
-                <Slider x:Name="TemperatureSlider" Width="90" Minimum="0" Maximum="2.0" SmallChange="0.1" TickFrequency="0.1" Margin="6,0,10,0"
-                        Value="{Binding Temperature, Mode=TwoWay}" VerticalAlignment="Center"/>
-                <TextBlock Text="{Binding ElementName=TemperatureSlider, Path=Value, StringFormat={}{0:F1}}" VerticalAlignment="Center" Width="25" FontSize="11.5" Foreground="{DynamicResource PrimaryTextBrush}"/>
+        <Border Grid.Row="5" Background="{DynamicResource SettingsBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" IsEnabled="{Binding IsIdle}" Padding="15,10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
+                <!-- Row 1: Primary Sampler Settings -->
+                <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
+                    <!-- Temperature -->
+                    <TextBlock Text="Temp:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>        
+                    <Slider x:Name="TemperatureSlider" Width="80" Minimum="0" Maximum="2.0" SmallChange="0.1" TickFrequency="0.1" Margin="6,0,6,0"
+                            Value="{Binding Temperature, Mode=TwoWay}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ElementName=TemperatureSlider, Path=Value, StringFormat={}{0:F1}}" VerticalAlignment="Center" Width="20" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
 
-                <TextBlock Text="Top P:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>       
-                <Slider x:Name="TopPSlider" Width="90" Minimum="0" Maximum="1.0" SmallChange="0.05" TickFrequency="0.05" Margin="6,0,10,0"
-                        Value="{Binding TopP, Mode=TwoWay}" VerticalAlignment="Center"/>
-                <TextBlock Text="{Binding ElementName=TopPSlider, Path=Value, StringFormat={}{0:F2}}" VerticalAlignment="Center" Width="30" FontSize="11.5" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
 
-                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
+                    <!-- Top P -->
+                    <TextBlock Text="Top P:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>       
+                    <Slider x:Name="TopPSlider" Width="80" Minimum="0" Maximum="1.0" SmallChange="0.05" TickFrequency="0.05" Margin="6,0,6,0"
+                            Value="{Binding TopP, Mode=TwoWay}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ElementName=TopPSlider, Path=Value, StringFormat={}{0:F2}}" VerticalAlignment="Center" Width="25" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
 
-                <TextBlock Text="Max Tokens:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>  
-                <TextBox Width="55" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11.5"
-                         Text="{Binding MaxTokens, Mode=TwoWay}"
-                         Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
 
-                <Separator Background="{DynamicResource BorderBrush}" Margin="12,0" Width="1" Height="15"/>
+                    <!-- Top K -->
+                    <TextBlock Text="Top K:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                    <TextBox Width="35" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                             Text="{Binding TopK, Mode=TwoWay}"
+                             Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"/>
 
-                <TextBlock Text="GPU Layers:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>  
-                <TextBox Width="45" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11.5"
-                         Text="{Binding GpuLayerCount, Mode=TwoWay}"
-                         Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
 
-                <Separator Background="{DynamicResource BorderBrush}" Margin="12,0" Width="1" Height="15"/>
+                    <!-- Repeat Penalty -->
+                    <TextBlock Text="Rep Penalty:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>        
+                    <Slider x:Name="RepeatPenaltySlider" Width="80" Minimum="0.5" Maximum="2.0" SmallChange="0.05" TickFrequency="0.05" Margin="6,0,6,0"
+                            Value="{Binding RepeatPenalty, Mode=TwoWay}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ElementName=RepeatPenaltySlider, Path=Value, StringFormat={}{0:F2}}" VerticalAlignment="Center" Width="25" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
 
-                <TextBlock Text="Ctx Size:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>    
-                <TextBox Width="55" VerticalContentAlignment="Center" Margin="6,0,15,0" Padding="4,2" FontSize="11.5"
-                         Text="{Binding ContextSize, Mode=TwoWay}"
-                         Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"/>
- 
-                <Button Content="Apply Settings" Padding="12,4" Command="{Binding ReloadModelCommand}" ToolTip="Apply Settings &amp; Reload Model" FontSize="11.5"/>
-            </StackPanel>
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
+
+                    <!-- Presence Penalty -->
+                    <TextBlock Text="Pres Penalty:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>        
+                    <Slider x:Name="PresencePenaltySlider" Width="70" Minimum="-2.0" Maximum="2.0" SmallChange="0.1" TickFrequency="0.1" Margin="6,0,6,0"
+                            Value="{Binding PresencePenalty, Mode=TwoWay}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ElementName=PresencePenaltySlider, Path=Value, StringFormat={}{0:F1}}" VerticalAlignment="Center" Width="25" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
+
+                    <!-- Frequency Penalty -->
+                    <TextBlock Text="Freq Penalty:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>        
+                    <Slider x:Name="FrequencyPenaltySlider" Width="70" Minimum="-2.0" Maximum="2.0" SmallChange="0.1" TickFrequency="0.1" Margin="6,0,6,0"
+                            Value="{Binding FrequencyPenalty, Mode=TwoWay}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ElementName=FrequencyPenaltySlider, Path=Value, StringFormat={}{0:F1}}" VerticalAlignment="Center" Width="25" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                </StackPanel>
+
+                <!-- Row 2: Model Lifecycle & System parameters -->
+                <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center">
+                    <!-- Max Tokens -->
+                    <TextBlock Text="Max Tokens:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>  
+                    <TextBox Width="45" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                             Text="{Binding MaxTokens, Mode=TwoWay}"
+                             Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15"/>
+
+                    <!-- GPU Layers -->
+                    <TextBlock Text="GPU Layers:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>  
+                    <TextBox Width="35" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                             Text="{Binding GpuLayerCount, Mode=TwoWay}"
+                             Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15"/>
+
+                    <!-- Context Size -->
+                    <TextBlock Text="Ctx Size:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" ToolTip="Context window size in tokens (minimum 128)."/>    
+                    <TextBox Width="45" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                             Text="{Binding ContextSize, Mode=TwoWay}"
+                             Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
+                             ToolTip="Context window size in tokens (minimum 128)."/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15"/>
+
+                    <!-- Seed -->
+                    <TextBlock Text="Seed:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" ToolTip="Generation seed. Use -1 for random."/>
+                    <TextBox Width="55" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                             Text="{Binding Seed, Mode=TwoWay}"
+                             Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
+                             ToolTip="Generation seed. Use -1 for random."/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="15,0" Width="1" Height="15"/>
+
+                    <!-- Profile Selector -->
+                    <TextBlock Text="Profile:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                    <ComboBox Width="130" Height="22" Margin="6,0,0,0" FontSize="11" Padding="4,2"
+                              ItemsSource="{Binding InferenceProfiles}" SelectedItem="{Binding SelectedInferenceProfile, Mode=TwoWay}"
+                              Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
+                              ToolTip="Select an inference preset profile"/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15"/>
+
+                    <!-- Apply Settings Button -->
+                    <Button Content="Apply Settings" Padding="12,3" Command="{Binding ReloadModelCommand}" ToolTip="Apply Settings &amp; Reload Model" FontSize="11" FontWeight="SemiBold"/>
+                    <Button Content="Reset Defaults" Margin="8,0,0,0" Padding="12,3" Command="{Binding ResetSettingsCommand}" ToolTip="Reset inference settings to default values" FontSize="11" FontWeight="SemiBold"/>
+                    <Button Content="Purge Cache" Margin="8,0,0,0" Padding="10,3" Command="{Binding PurgeCacheCommand}" ToolTip="Purge active KV Cache context" FontSize="11" FontWeight="SemiBold"/>
+                </StackPanel>
+
+                <!-- Row 3: RAG & TTS Speech Settings -->
+                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                    <!-- RAG Chunk Size -->
+                    <TextBlock Text="RAG Chunk Size:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                    <Slider x:Name="RagChunkSizeSlider" Width="70" Minimum="50" Maximum="500" SmallChange="10" LargeChange="50" TickFrequency="50" Margin="6,0,6,0"
+                            Value="{Binding RagChunkSize, Mode=TwoWay}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ElementName=RagChunkSizeSlider, Path=Value, StringFormat={}{0:F0}}" VerticalAlignment="Center" Width="22" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
+
+                    <!-- RAG Overlap -->
+                    <TextBlock Text="Overlap:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                    <Slider x:Name="RagOverlapSlider" Width="70" Minimum="0" Maximum="100" SmallChange="5" LargeChange="20" TickFrequency="10" Margin="6,0,6,0"
+                            Value="{Binding RagOverlap, Mode=TwoWay}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ElementName=RagOverlapSlider, Path=Value, StringFormat={}{0:F0}}" VerticalAlignment="Center" Width="22" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15"/>
+
+                    <!-- TTS Voice -->
+                    <TextBlock Text="TTS Voice:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                    <ComboBox Width="130" Height="22" Margin="6,0,0,0" FontSize="11" Padding="4,2"
+                              ItemsSource="{Binding AvailableVoices}" SelectedItem="{Binding SelectedVoiceName, Mode=TwoWay}"
+                              Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
+
+                    <!-- TTS Speed -->
+                    <TextBlock Text="TTS Speed:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                    <Slider x:Name="SpeechRateSlider" Width="70" Minimum="-10" Maximum="10" SmallChange="1" TickFrequency="1" Margin="6,0,6,0"
+                            Value="{Binding SpeechRate, Mode=TwoWay}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ElementName=SpeechRateSlider, Path=Value, StringFormat={}{0:F0}}" VerticalAlignment="Center" Width="18" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}"/>
+
+                    <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15"/>
+
+                    <!-- Stop TTS Button -->
+                    <Button Content="🛑 Stop TTS" Padding="8,2" Command="{Binding StopSpeakingCommand}" FontSize="11" FontWeight="SemiBold" ToolTip="Stop active read-aloud"/>
+                </StackPanel>
+            </Grid>
         </Border>
 
         <!-- Status Bar -->
@@ -383,8 +803,15 @@
                 </StackPanel>
             </StatusBarItem>
             <StatusBarItem Grid.Column="5" HorizontalAlignment="Right" Margin="4,0">
-                <ProgressBar IsIndeterminate="True" Width="110" Height="14" 
-                             Visibility="{Binding IsIdle, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <ToggleButton Content="🔍 Inspector" Width="100" Height="20" FontSize="11" Margin="0,0,10,0" Padding="4,0"
+                                  IsChecked="{Binding ShowInspector}" 
+                                  Background="{DynamicResource ControlBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
+                                  BorderThickness="1" BorderBrush="{DynamicResource ControlBorderBrush}"/>
+
+                    <ProgressBar IsIndeterminate="True" Width="110" Height="14" 
+                                 Visibility="{Binding IsIdle, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+                </StackPanel>
             </StatusBarItem>
         </StatusBar>
     </Grid>
