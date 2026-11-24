@@ -38,6 +38,7 @@ public partial class App : Application
     private void ConfigureServices(IServiceCollection services)
     {
         // Services
+        services.AddSingleton<IAppPaths>(_ => new AppPaths());
         services.AddSingleton<ILLamaService, LlamaService>();
         services.AddSingleton<IPdfService, PdfService>();
         services.AddSingleton<IDialogService, DialogService>();

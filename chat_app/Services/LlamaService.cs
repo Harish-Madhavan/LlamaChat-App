@@ -127,13 +127,7 @@ public class LlamaService : ILLamaService
                 if (_model == null || _context == null) throw new InvalidOperationException("Model or Context not loaded.");
 
                 _logger.LogDebug("Initializing new session with system prompt");
-                var executor = new InteractiveExecutor(_context);
-                var history = new ChatHistory();
-                if (!string.IsNullOrEmpty(systemPrompt))
-                {
-                    history.AddMessage(AuthorRole.System, systemPrompt);
-                }
-                _session = new ChatSession(executor, history);
+                _session = CreateSessionLocked(systemPrompt);
             }
         }
         finally
@@ -160,25 +154,7 @@ public class LlamaService : ILLamaService
                 _context?.Dispose();
                 _context = _model.CreateContext(_modelParams);
 
-                var executor = new InteractiveExecutor(_context);
-                var history = new ChatHistory();
-
-                if (!string.IsNullOrEmpty(systemPrompt))
-                {
-                    history.AddMessage(AuthorRole.System, systemPrompt);
-                }
-
-                foreach (var msg in historySnapshot)
-                {
-                    if (msg.Author == "User")
-                        history.AddMessage(AuthorRole.User, msg.Text);
-                    else if (msg.Author == "Assistant")
-                        history.AddMessage(AuthorRole.Assistant, msg.Text);
-                    else if (msg.Author == "System" || msg.Author == "Error")
-                        history.AddMessage(AuthorRole.System, msg.Text);
-                }
-
-                _session = new ChatSession(executor, history);
+                _session = CreateSessionLocked(systemPrompt, historySnapshot);
                 sw.Stop();
                 _logger.LogDebug("Session restored in {Elapsed}ms", sw.ElapsedMilliseconds);
             }
@@ -252,16 +228,24 @@ public class LlamaService : ILLamaService
 
     public void SaveState(string filePath)
     {
-        LLamaContext? contextSnapshot;
-        lock (_stateLock)
+        _gate.Wait();
+        try
         {
-            contextSnapshot = _context;
+            LLamaContext? contextSnapshot;
+            lock (_stateLock)
+            {
+                contextSnapshot = _context;
+            }
+            if (contextSnapshot == null) throw new InvalidOperationException("Context not initialized.");
+            var dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            _logger.LogInformation("Saving KV cache to {FilePath}", filePath);
+            contextSnapshot.SaveState(filePath);
         }
-        if (contextSnapshot == null) throw new InvalidOperationException("Context not initialized.");
-        var dir = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        _logger.LogInformation("Saving KV cache to {FilePath}", filePath);
-        contextSnapshot.SaveState(filePath);
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public void LoadState(string filePath, string systemPrompt, IEnumerable<(string Author, string Text)> historyMessages)
@@ -277,32 +261,40 @@ public class LlamaService : ILLamaService
                 _logger.LogInformation("Loading KV cache from {FilePath}", filePath);
                 _context.LoadState(filePath);
 
-                // Re-initialize session with existing context, executor, and history
-                var executor = new InteractiveExecutor(_context);
-                var history = new ChatHistory();
-
-                if (!string.IsNullOrEmpty(systemPrompt))
-                {
-                    history.AddMessage(AuthorRole.System, systemPrompt);
-                }
-
-                foreach (var msg in historySnapshot)
-                {
-                    if (msg.Author == "User")
-                        history.AddMessage(AuthorRole.User, msg.Text);
-                    else if (msg.Author == "Assistant")
-                        history.AddMessage(AuthorRole.Assistant, msg.Text);
-                    else if (msg.Author == "System" || msg.Author == "Error")
-                        history.AddMessage(AuthorRole.System, msg.Text);
-                }
-
-                _session = new ChatSession(executor, history);
+                _session = CreateSessionLocked(systemPrompt, historySnapshot);
             }
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>Builds a new ChatSession for the active context; caller must hold _stateLock and _gate.</summary>
+    private ChatSession CreateSessionLocked(string systemPrompt, IEnumerable<(string Author, string Text)>? historyMessages = null)
+    {
+        var executor = new InteractiveExecutor(_context!);
+        var history = new ChatHistory();
+
+        if (!string.IsNullOrEmpty(systemPrompt))
+        {
+            history.AddMessage(AuthorRole.System, systemPrompt);
+        }
+
+        if (historyMessages != null)
+        {
+            foreach (var msg in historyMessages)
+            {
+                if (msg.Author == "User")
+                    history.AddMessage(AuthorRole.User, msg.Text);
+                else if (msg.Author == "Assistant")
+                    history.AddMessage(AuthorRole.Assistant, msg.Text);
+                else if (msg.Author == "System" || msg.Author == "Error")
+                    history.AddMessage(AuthorRole.System, msg.Text);
+            }
+        }
+
+        return new ChatSession(executor, history);
     }
 
     public int CountTokens(string text)

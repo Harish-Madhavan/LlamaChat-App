@@ -1,0 +1,134 @@
+<UserControl x:Class="LlamaChatApp.Controls.InferenceSettingsBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Background="{DynamicResource SettingsBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" IsEnabled="{Binding IsIdle}" Padding="15,10">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Row 1: Primary Sampler Settings -->
+            <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
+                <TextBlock Text="Temp:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <Slider x:Name="TemperatureSlider" Width="80" Minimum="0" Maximum="2.0" SmallChange="0.1" TickFrequency="0.1" Margin="6,0,6,0"
+                        Value="{Binding Temperature, Mode=TwoWay}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ElementName=TemperatureSlider, Path=Value, StringFormat={}{0:F1}}" VerticalAlignment="Center" Width="20" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15" />
+
+                <TextBlock Text="Top P:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <Slider x:Name="TopPSlider" Width="80" Minimum="0" Maximum="1.0" SmallChange="0.05" TickFrequency="0.05" Margin="6,0,6,0"
+                        Value="{Binding TopP, Mode=TwoWay}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ElementName=TopPSlider, Path=Value, StringFormat={}{0:F2}}" VerticalAlignment="Center" Width="25" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15" />
+
+                <TextBlock Text="Top K:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <TextBox Width="35" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                         Text="{Binding TopK, Mode=TwoWay}"
+                         Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15" />
+
+                <TextBlock Text="Rep Penalty:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <Slider x:Name="RepeatPenaltySlider" Width="80" Minimum="1.0" Maximum="2.0" SmallChange="0.05" TickFrequency="0.05" Margin="6,0,6,0"
+                        Value="{Binding RepeatPenalty, Mode=TwoWay}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ElementName=RepeatPenaltySlider, Path=Value, StringFormat={}{0:F2}}" VerticalAlignment="Center" Width="25" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15" />
+
+                <TextBlock Text="Pres Penalty:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <Slider x:Name="PresencePenaltySlider" Width="70" Minimum="-2.0" Maximum="2.0" SmallChange="0.1" TickFrequency="0.1" Margin="6,0,6,0"
+                        Value="{Binding PresencePenalty, Mode=TwoWay}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ElementName=PresencePenaltySlider, Path=Value, StringFormat={}{0:F1}}" VerticalAlignment="Center" Width="25" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15" />
+
+                <TextBlock Text="Freq Penalty:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <Slider x:Name="FrequencyPenaltySlider" Width="70" Minimum="-2.0" Maximum="2.0" SmallChange="0.1" TickFrequency="0.1" Margin="6,0,6,0"
+                        Value="{Binding FrequencyPenalty, Mode=TwoWay}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ElementName=FrequencyPenaltySlider, Path=Value, StringFormat={}{0:F1}}" VerticalAlignment="Center" Width="25" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+            </StackPanel>
+
+            <!-- Row 2: Model Lifecycle & System parameters -->
+            <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center">
+                <TextBlock Text="Max Tokens:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <TextBox Width="45" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                         Text="{Binding MaxTokens, Mode=TwoWay}"
+                         Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15" />
+
+                <TextBlock Text="GPU Layers:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <TextBox Width="35" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                         Text="{Binding GpuLayerCount, Mode=TwoWay}"
+                         Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15" />
+
+                <TextBlock Text="Ctx Size:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" ToolTip="Context window size in tokens (minimum 128)." />
+                <TextBox Width="45" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                         Text="{Binding ContextSize, Mode=TwoWay}"
+                         Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
+                         ToolTip="Context window size in tokens (minimum 128)." />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15" />
+
+                <TextBlock Text="Seed:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" ToolTip="Generation seed. Use -1 for random." />
+                <TextBox Width="55" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
+                         Text="{Binding Seed, Mode=TwoWay}"
+                         Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
+                         ToolTip="Generation seed. Use -1 for random." />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="15,0" Width="1" Height="15" />
+
+                <TextBlock Text="Profile:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <ComboBox Width="130" Height="22" Margin="6,0,0,0" FontSize="11" Padding="4,2"
+                          ItemsSource="{Binding InferenceProfiles}" SelectedItem="{Binding SelectedInferenceProfile, Mode=TwoWay}"
+                          Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
+                          ToolTip="Select an inference preset profile" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15" />
+
+                <Button Content="Apply Settings" Padding="12,3" Command="{Binding ReloadModelCommand}" ToolTip="Apply Settings &amp; Reload Model" FontSize="11" FontWeight="SemiBold" />
+                <Button Content="Reset Defaults" Margin="8,0,0,0" Padding="12,3" Command="{Binding ResetSettingsCommand}" ToolTip="Reset inference settings to default values" FontSize="11" FontWeight="SemiBold" />
+                <Button Content="Purge Cache" Margin="8,0,0,0" Padding="10,3" Command="{Binding PurgeCacheCommand}" ToolTip="Purge active KV Cache context" FontSize="11" FontWeight="SemiBold" />
+            </StackPanel>
+
+            <!-- Row 3: RAG & TTS Speech Settings -->
+            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                <TextBlock Text="RAG Chunk Size:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <Slider x:Name="RagChunkSizeSlider" Width="70" Minimum="50" Maximum="500" SmallChange="10" LargeChange="50" TickFrequency="50" Margin="6,0,6,0"
+                        Value="{Binding RagChunkSize, Mode=TwoWay}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ElementName=RagChunkSizeSlider, Path=Value, StringFormat={}{0:F0}}" VerticalAlignment="Center" Width="22" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15" />
+
+                <TextBlock Text="Overlap:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <Slider x:Name="RagOverlapSlider" Width="70" Minimum="0" Maximum="100" SmallChange="5" LargeChange="20" TickFrequency="10" Margin="6,0,6,0"
+                        Value="{Binding RagOverlap, Mode=TwoWay}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ElementName=RagOverlapSlider, Path=Value, StringFormat={}{0:F0}}" VerticalAlignment="Center" Width="22" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="10,0" Width="1" Height="15" />
+
+                <TextBlock Text="TTS Voice:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <ComboBox Width="130" Height="22" Margin="6,0,0,0" FontSize="11" Padding="4,2"
+                          ItemsSource="{Binding AvailableVoices}" SelectedItem="{Binding SelectedVoiceName, Mode=TwoWay}"
+                          Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15" />
+
+                <TextBlock Text="TTS Speed:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <Slider x:Name="SpeechRateSlider" Width="70" Minimum="-10" Maximum="10" SmallChange="1" TickFrequency="1" Margin="6,0,6,0"
+                        Value="{Binding SpeechRate, Mode=TwoWay}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ElementName=SpeechRateSlider, Path=Value, StringFormat={}{0:F0}}" VerticalAlignment="Center" Width="18" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15" />
+
+                <Button Content="🛑 Stop TTS" Padding="8,2" Command="{Binding StopSpeakingCommand}" FontSize="11" FontWeight="SemiBold" ToolTip="Stop active read-aloud" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

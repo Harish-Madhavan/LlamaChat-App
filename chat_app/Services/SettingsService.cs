@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.IO;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace LlamaChatApp.Services;
@@ -9,18 +10,22 @@ namespace LlamaChatApp.Services;
 public class SettingsService : ISettingsService
 {
     private readonly ILogger<SettingsService> _logger;
+    private readonly IAppPaths _appPaths;
+    private readonly SemaphoreSlim _ioGate = new(1, 1);
     private AppSettings _currentSettings = new AppSettings();
 
     public AppSettings CurrentSettings => _currentSettings;
 
-    public SettingsService(ILogger<SettingsService> logger)
+    public SettingsService(ILogger<SettingsService> logger, IAppPaths? appPaths = null)
     {
         _logger = logger;
+        _appPaths = appPaths ?? new AppPaths();
     }
 
     public async Task<AppSettings> LoadSettingsAsync(string? customPath = null)
     {
-        string path = customPath ?? AppConstants.SETTINGS_FILE_PATH;
+        string path = customPath ?? _appPaths.SettingsFilePath;
+        await _ioGate.WaitAsync().ConfigureAwait(false);
         try
         {
             var dir = Path.GetDirectoryName(path);
@@ -42,6 +47,10 @@ public class SettingsService : ISettingsService
         {
             _logger.LogError(ex, "Failed to load settings from {Path}", path);
         }
+        finally
+        {
+            _ioGate.Release();
+        }
 
         _currentSettings = new AppSettings();
         return _currentSettings;
@@ -49,7 +58,8 @@ public class SettingsService : ISettingsService
 
     public async Task SaveSettingsAsync(AppSettings settings, string? customPath = null)
     {
-        string path = customPath ?? AppConstants.SETTINGS_FILE_PATH;
+        string path = customPath ?? _appPaths.SettingsFilePath;
+        await _ioGate.WaitAsync().ConfigureAwait(false);
         try
         {
             settings.ValidateAndNormalize();
@@ -63,6 +73,10 @@ public class SettingsService : ISettingsService
         {
             _logger.LogError(ex, "Failed to save settings to {Path}", path);
             throw;
+        }
+        finally
+        {
+            _ioGate.Release();
         }
     }
 

@@ -1,8 +1,6 @@
 using LlamaChatApp.Services;
 using LlamaChatApp.ViewModels;
 using System;
-using System.Windows;
-using System.Windows.Media;
 
 namespace LlamaChatApp;
 
@@ -30,9 +28,6 @@ public class ChatMessage : ViewModelBase
     }
     public bool IsUser => string.Equals(_author, "User", StringComparison.OrdinalIgnoreCase);
     public bool IsAssistant => string.Equals(_author, "Assistant", StringComparison.OrdinalIgnoreCase);
-    public Brush AuthorBrush { get; set; } = Brushes.Black;
-    public Brush BubbleBackground { get; set; } = Brushes.LightGray;
-    public HorizontalAlignment Alignment { get; set; } = HorizontalAlignment.Left;
     public DateTime Timestamp { get; set; } = DateTime.Now;
 
     public string Text

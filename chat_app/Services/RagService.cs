@@ -13,6 +13,7 @@ public class RagService : IRagService
 {
     private readonly IPdfService _pdfService;
     private readonly ILogger<RagService> _logger;
+    private readonly IAppPaths _appPaths;
 
     private static readonly HashSet<string> StopWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -26,11 +27,17 @@ public class RagService : IRagService
         "document", "pdf", "file", "attach", "summar", "about", "read", "overview", "contents", "explain", "what is", "what does", "tell me"
     };
 
-    public RagService(IPdfService pdfService, ILogger<RagService> logger)
+    public RagService(IPdfService pdfService, ILogger<RagService> logger, IAppPaths? appPaths = null)
     {
         _pdfService = pdfService;
         _logger = logger;
+        _appPaths = appPaths ?? new AppPaths();
     }
+
+    private const long MaxPlainTextBytes = 10 * 1024 * 1024; // 10 MB safety limit
+    private const int MaxCachedDocumentEntries = 64;
+    private readonly Dictionary<string, List<CachedChunk>> _chunkCache = new(StringComparer.Ordinal);
+    private readonly object _chunkCacheLock = new();
 
     private static readonly char[] TokenSeparators = new[] { ' ', '\t', '\n', '\r', '.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '{', '}', '-', '_', '"', '\'', '/' };
 
@@ -60,10 +67,10 @@ public class RagService : IRagService
 
         for (int i = 0; i < words.Length; i += step)
         {
-            var chunkWords = words.Skip(i).Take(chunkSizeWords).ToArray();
-            if (chunkWords.Length == 0) break;
-            chunks.Add(string.Join(" ", chunkWords));
-            
+            int count = Math.Min(chunkSizeWords, words.Length - i);
+            if (count <= 0) break;
+            chunks.Add(string.Join(" ", words, i, count));
+
             if (i + chunkSizeWords >= words.Length) break;
         }
         return chunks;
@@ -83,6 +90,12 @@ public class RagService : IRagService
             return await _pdfService.ExtractTextAsync(filePath).ConfigureAwait(false);
         }
 
+        var fileInfo = new FileInfo(filePath);
+        if (fileInfo.Length > MaxPlainTextBytes)
+        {
+            throw new InvalidOperationException($"File '{fileInfo.Name}' exceeds the {MaxPlainTextBytes / (1024 * 1024)} MB plain-text attachment limit.");
+        }
+
         // Support plain text, markdown, source code files
         return await File.ReadAllTextAsync(filePath).ConfigureAwait(false);
     }
@@ -96,7 +109,7 @@ public class RagService : IRagService
 
         try
         {
-            string filePath = Path.Combine("Data", "Documents", $"{doc.Id}.txt");
+            string filePath = _appPaths.GetDocumentOffloadPath(doc.Id);
             if (File.Exists(filePath))
             {
                 doc.ExtractedText = await File.ReadAllTextAsync(filePath).ConfigureAwait(false);
@@ -113,8 +126,6 @@ public class RagService : IRagService
                     doc.ExtractedText = text;
                     try
                     {
-                        string docDir = Path.Combine("Data", "Documents");
-                        Directory.CreateDirectory(docDir);
                         await AtomicFileHelper.WriteAllTextAtomicAsync(filePath, text).ConfigureAwait(false);
                     }
                     catch (Exception writeEx)
@@ -133,13 +144,64 @@ public class RagService : IRagService
         return string.Empty;
     }
 
-    private class ParagraphInfo
+    private sealed class CachedChunk
     {
-        public string SourceFileName { get; set; } = string.Empty;
-        public string Text { get; set; } = string.Empty;
-        public Dictionary<string, int> TermFrequencies { get; set; } = new Dictionary<string, int>();
-        public int TotalTermCount { get; set; }
+        public string SourceFileName { get; init; } = string.Empty;
+        public string Text { get; init; } = string.Empty;
+        public Dictionary<string, int> TermFrequencies { get; init; } = new();
+    }
+
+    private sealed class ScoredChunk
+    {
+        public CachedChunk Chunk { get; init; } = null!;
         public double Score { get; set; }
+    }
+
+    private List<CachedChunk> GetOrBuildDocumentChunks(AttachedDocument doc, string fullText, int chunkSizeWords, int overlapWords)
+    {
+        string cacheKey = $"{doc.Id}:{chunkSizeWords}:{overlapWords}:{fullText.Length}";
+        lock (_chunkCacheLock)
+        {
+            if (_chunkCache.TryGetValue(cacheKey, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        var built = new List<CachedChunk>();
+        var chunks = ChunkText(fullText, chunkSizeWords, overlapWords);
+        foreach (var p in chunks)
+        {
+            var cleanP = p.Trim();
+            if (string.IsNullOrWhiteSpace(cleanP)) continue;
+
+            var terms = Tokenize(cleanP);
+            if (terms.Count == 0) continue;
+
+            var tf = new Dictionary<string, int>();
+            foreach (var term in terms)
+            {
+                tf[term] = tf.TryGetValue(term, out int val) ? val + 1 : 1;
+            }
+
+            built.Add(new CachedChunk
+            {
+                SourceFileName = doc.FileName,
+                Text = cleanP,
+                TermFrequencies = tf
+            });
+        }
+
+        lock (_chunkCacheLock)
+        {
+            if (_chunkCache.Count >= MaxCachedDocumentEntries)
+            {
+                _chunkCache.Clear();
+            }
+            _chunkCache[cacheKey] = built;
+        }
+
+        return built;
     }
 
     public async Task<(string ContextText, List<RagSnippet> Snippets)> RetrieveRelevantContextAsync(
@@ -155,37 +217,20 @@ public class RagService : IRagService
             return (string.Empty, new List<RagSnippet>());
         }
 
-        // 1. Gather all chunks across all attached documents
-        var paragraphInfos = new List<ParagraphInfo>();
+        // 1. Gather all cached/tokenized chunks across all attached documents
+        var scoredChunks = new List<ScoredChunk>();
         foreach (var doc in docList)
         {
             string fullText = await GetDocumentTextAsync(doc).ConfigureAwait(false);
-            var chunks = ChunkText(fullText, chunkSizeWords, overlapWords);
-            foreach (var p in chunks)
+            if (string.IsNullOrWhiteSpace(fullText)) continue;
+
+            foreach (var chunk in GetOrBuildDocumentChunks(doc, fullText, chunkSizeWords, overlapWords))
             {
-                var cleanP = p.Trim();
-                if (string.IsNullOrWhiteSpace(cleanP)) continue;
-
-                var terms = Tokenize(cleanP);
-                if (terms.Count == 0) continue;
-
-                var tf = new Dictionary<string, int>();
-                foreach (var term in terms)
-                {
-                    tf[term] = tf.TryGetValue(term, out int val) ? val + 1 : 1;
-                }
-
-                paragraphInfos.Add(new ParagraphInfo
-                {
-                    SourceFileName = doc.FileName,
-                    Text = cleanP,
-                    TermFrequencies = tf,
-                    TotalTermCount = terms.Count
-                });
+                scoredChunks.Add(new ScoredChunk { Chunk = chunk });
             }
         }
 
-        int n = paragraphInfos.Count;
+        int n = scoredChunks.Count;
         if (n == 0)
         {
             return (string.Empty, new List<RagSnippet>());
@@ -193,9 +238,9 @@ public class RagService : IRagService
 
         // 2. Compute Document Frequencies (DF)
         var df = new Dictionary<string, int>();
-        foreach (var pi in paragraphInfos)
+        foreach (var sc in scoredChunks)
         {
-            foreach (var term in pi.TermFrequencies.Keys)
+            foreach (var term in sc.Chunk.TermFrequencies.Keys)
             {
                 df[term] = df.TryGetValue(term, out int val) ? val + 1 : 1;
             }
@@ -239,13 +284,13 @@ public class RagService : IRagService
 
         double queryNorm = Math.Sqrt(queryNormSquared);
 
-        // 5. Score paragraphs using Cosine Similarity
-        foreach (var pi in paragraphInfos)
+        // 5. Score chunks using Cosine Similarity
+        foreach (var sc in scoredChunks)
         {
             double dotProduct = 0;
             double docNormSquared = 0;
 
-            foreach (var kvp in pi.TermFrequencies)
+            foreach (var kvp in sc.Chunk.TermFrequencies)
             {
                 string term = kvp.Key;
                 double termIdf = idf.TryGetValue(term, out double val) ? val : 0.0;
@@ -262,16 +307,16 @@ public class RagService : IRagService
             if (docNormSquared > 0)
             {
                 double docNorm = Math.Sqrt(docNormSquared);
-                pi.Score = dotProduct / (queryNorm * docNorm);
+                sc.Score = dotProduct / (queryNorm * docNorm);
             }
             else
             {
-                pi.Score = 0;
+                sc.Score = 0;
             }
         }
 
-        // 6. Rank paragraphs by score and take top ones within maxCharacters limit
-        var rankedParagraphs = paragraphInfos
+        // 6. Rank chunks by score and take top ones within maxCharacters limit
+        var rankedParagraphs = scoredChunks
             .Where(p => p.Score > 0.01)
             .OrderByDescending(p => p.Score)
             .ToList();
@@ -283,30 +328,30 @@ public class RagService : IRagService
 
         var snippets = rankedParagraphs.Select(p => new RagSnippet
         {
-            SourceFileName = p.SourceFileName,
-            Text = p.Text,
+            SourceFileName = p.Chunk.SourceFileName,
+            Text = p.Chunk.Text,
             Score = p.Score
         }).ToList();
 
         var sb = new StringBuilder();
         foreach (var p in rankedParagraphs)
         {
-            if (sb.Length + p.Text.Length > maxCharacters)
+            if (sb.Length + p.Chunk.Text.Length > maxCharacters)
             {
                 if (sb.Length == 0)
                 {
-                    string truncated = p.Text.Length > maxCharacters 
-                        ? p.Text.Substring(0, maxCharacters) + "..." 
-                        : p.Text;
-                    sb.AppendLine($"--- Snippet from {p.SourceFileName} (Relevance: {p.Score:F2}) ---");
+                    string truncated = p.Chunk.Text.Length > maxCharacters
+                        ? p.Chunk.Text.Substring(0, maxCharacters) + "..."
+                        : p.Chunk.Text;
+                    sb.AppendLine($"--- Snippet from {p.Chunk.SourceFileName} (Relevance: {p.Score:F2}) ---");
                     sb.AppendLine(truncated);
                     sb.AppendLine();
                 }
                 break;
             }
 
-            sb.AppendLine($"--- Snippet from {p.SourceFileName} (Relevance: {p.Score:F2}) ---");
-            sb.AppendLine(p.Text);
+            sb.AppendLine($"--- Snippet from {p.Chunk.SourceFileName} (Relevance: {p.Score:F2}) ---");
+            sb.AppendLine(p.Chunk.Text);
             sb.AppendLine();
         }
 

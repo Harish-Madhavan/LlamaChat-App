@@ -4,13 +4,13 @@ using LlamaChatApp.Services;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace LlamaChatApp.ViewModels;
 
@@ -28,18 +28,19 @@ public class MainViewModel : ViewModelBase, IDisposable
     private readonly IThemeService _themeService;
     #endregion
 
+    #region Child ViewModels
+    public InspectorViewModel Inspector { get; }
+    public InferenceSettingsViewModel InferenceSettings { get; }
+    public ConversationManagerViewModel ConversationManager { get; }
+    #endregion
+
     #region Private Fields
     private CancellationTokenSource? _cts;
-    private AppSettings _settings = new AppSettings();
     private string? _lastTokenizedInput;
     private int _lastTokenCount;
     private bool _lastTokenCountModelLoaded;
     private string _lastTokenCountModelPath = string.Empty;
-    private bool _showInspector;
-    private string? _selectedPreset;
-    private string _selectedInspectorTab = "RAG";
-    private readonly ObservableCollection<ChatMessage> _fallbackMessages = new ObservableCollection<ChatMessage>();
-    private string _selectedInferenceProfile = "Custom";
+    private readonly ObservableCollection<ChatMessage> _fallbackMessages = new();
     #endregion
 
     #region UI Properties
@@ -61,16 +62,17 @@ public class MainViewModel : ViewModelBase, IDisposable
     public bool IsGenerating
     {
         get => _isGenerating;
-        set { _isGenerating = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsIdle)); CommandManager.InvalidateRequerySuggested(); }
+        set { _isGenerating = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsBusy)); OnPropertyChanged(nameof(IsIdle)); CommandManager.InvalidateRequerySuggested(); }
     }
 
-    public bool IsIdle => IsModelLoaded && !IsGenerating;
+    public bool IsBusy => IsGenerating || LoadingState != AppLoadingState.Idle;
+    public bool IsIdle => IsModelLoaded && !IsBusy;
 
     private AppLoadingState _loadingState = AppLoadingState.Idle;
     public AppLoadingState LoadingState
     {
         get => _loadingState;
-        set { _loadingState = value; OnPropertyChanged(); }
+        set { _loadingState = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsBusy)); OnPropertyChanged(nameof(IsIdle)); CommandManager.InvalidateRequerySuggested(); }
     }
 
     private string _statusMessage = string.Empty;
@@ -108,10 +110,6 @@ public class MainViewModel : ViewModelBase, IDisposable
         get
         {
             if (string.IsNullOrWhiteSpace(_userInputText)) return 0;
-            // The binding re-evaluates this getter far more often than the text
-            // changes; cache the last result to avoid a native tokenize per query.
-            // The model identity is part of the key: estimates made while
-            // unloaded (or under a different model) must never go stale.
             bool loaded = _llamaService.IsModelLoaded;
             string modelPath = loaded ? _llamaService.ModelPath : string.Empty;
             if (_userInputText.Equals(_lastTokenizedInput, StringComparison.Ordinal) &&
@@ -131,28 +129,12 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public ObservableCollection<ChatConversation> Conversations { get; } = new ObservableCollection<ChatConversation>();
+    public ObservableCollection<ChatConversation> Conversations => ConversationManager.Conversations;
 
-    private ChatConversation? _currentConversation;
     public ChatConversation? CurrentConversation
     {
-        get => _currentConversation;
-        set
-        {
-            if (_currentConversation != value)
-            {
-                _currentConversation = value;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(ChatMessages));
-                CommandManager.InvalidateRequerySuggested();
-
-                if (_currentConversation != null && IsModelLoaded)
-                {
-                    RestoreContextFromConversation(_currentConversation);
-                    UpdateContextUsage();
-                }
-            }
-        }
+        get => ConversationManager.CurrentConversation;
+        set => ConversationManager.CurrentConversation = value;
     }
 
     public ObservableCollection<ChatMessage> ChatMessages => CurrentConversation?.Messages ?? _fallbackMessages;
@@ -164,26 +146,17 @@ public class MainViewModel : ViewModelBase, IDisposable
         set { _contextUsageString = value; OnPropertyChanged(); }
     }
 
-    private Brush _contextUsageBrush = Brushes.Gray;
-    public Brush ContextUsageBrush
+    private ContextUsageLevel _contextUsageLevel = ContextUsageLevel.Inactive;
+    public ContextUsageLevel ContextUsageLevel
     {
-        get => _contextUsageBrush;
-        set { _contextUsageBrush = value; OnPropertyChanged(); }
+        get => _contextUsageLevel;
+        set { _contextUsageLevel = value; OnPropertyChanged(); }
     }
 
-    private string _conversationSearchText = string.Empty;
     public string ConversationSearchText
     {
-        get => _conversationSearchText;
-        set
-        {
-            if (_conversationSearchText != value)
-            {
-                _conversationSearchText = value;
-                OnPropertyChanged();
-                System.Windows.Data.CollectionViewSource.GetDefaultView(Conversations).Refresh();
-            }
-        }
+        get => ConversationManager.ConversationSearchText;
+        set => ConversationManager.ConversationSearchText = value;
     }
 
     public List<string> TemplateNames { get; } = new List<string> { "-- Prompt Library --" }.Concat(AppConstants.PromptTemplates.Keys).ToList();
@@ -220,189 +193,45 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public bool ShowInspector
-    {
-        get => _showInspector;
-        set { _showInspector = value; OnPropertyChanged(); }
-    }
+    // Delegated Inspector properties
+    public bool ShowInspector { get => Inspector.ShowInspector; set => Inspector.ShowInspector = value; }
+    public ObservableCollection<RagSnippet> RetrievedSnippets => Inspector.RetrievedSnippets;
+    public bool HasRetrievedSnippets => Inspector.HasRetrievedSnippets;
+    public string SelectedInspectorTab { get => Inspector.SelectedInspectorTab; set => Inspector.SelectedInspectorTab = value; }
+    public int LifetimeTotalTokens => Inspector.LifetimeTotalTokens;
+    public double LifetimeTotalSeconds => Inspector.LifetimeTotalSeconds;
+    public double LifetimeAverageTps => Inspector.LifetimeAverageTps;
+    public double LifetimeMaxTps => Inspector.LifetimeMaxTps;
+    public int LifetimeTotalRuns => Inspector.LifetimeTotalRuns;
+    public IReadOnlyList<GenerationMetricEntry> AnalyticsLogs => Inspector.AnalyticsLogs;
+    public IEnumerable<GenerationMetricEntry> RecentAnalyticsLogs => Inspector.RecentAnalyticsLogs;
 
-    public ObservableCollection<RagSnippet> RetrievedSnippets { get; } = new ObservableCollection<RagSnippet>();
-    public bool HasRetrievedSnippets => RetrievedSnippets.Count > 0;
-
-    public ObservableCollection<string> PromptPresets { get; } = new ObservableCollection<string>();
-
-    public string? SelectedPreset
-    {
-        get => _selectedPreset;
-        set
-        {
-            if (_selectedPreset != value)
-            {
-                _selectedPreset = value;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsCustomPresetSelected));
-
-                if (_selectedPreset != null)
-                {
-                    if (AppConstants.SystemPromptPresets.TryGetValue(_selectedPreset, out var prompt))
-                    {
-                        SystemPrompt = prompt;
-                    }
-                    else if (_settings.CustomSystemPrompts.TryGetValue(_selectedPreset, out var customPrompt))
-                    {
-                        SystemPrompt = customPrompt;
-                    }
-                }
-            }
-        }
-    }
-
-    public bool IsCustomPresetSelected => SelectedPreset != null && _settings.CustomSystemPrompts.ContainsKey(SelectedPreset);
-
-    public List<string> InferenceProfiles { get; } = new List<string> { "Custom" }.Concat(AppConstants.InferenceProfiles.Keys).ToList();
-
-    public string SelectedInferenceProfile
-    {
-        get => _selectedInferenceProfile;
-        set
-        {
-            if (_selectedInferenceProfile != value)
-            {
-                _selectedInferenceProfile = value;
-                OnPropertyChanged();
-                ApplyInferenceProfile(value);
-            }
-        }
-    }
-
+    // Delegated Speech properties
     public IReadOnlyList<string> AvailableVoices => _speechService.AvailableVoices;
     public bool IsDictationAvailable => _speechService.IsDictationAvailable;
     public bool IsDictating => _speechService.IsDictating;
 
-    public string SelectedInspectorTab
-    {
-        get => _selectedInspectorTab;
-        set { _selectedInspectorTab = value; OnPropertyChanged(); }
-    }
-
-    public int LifetimeTotalTokens => _analyticsService.LifetimeTotalTokens;
-    public double LifetimeTotalSeconds => _analyticsService.LifetimeTotalSeconds;
-    public double LifetimeAverageTps => _analyticsService.LifetimeAverageTps;
-    public double LifetimeMaxTps => _analyticsService.LifetimeMaxTps;
-    public int LifetimeTotalRuns => _analyticsService.LifetimeTotalRuns;
-    public IReadOnlyList<GenerationMetricEntry> AnalyticsLogs => _analyticsService.AnalyticsLogs;
-    public IEnumerable<GenerationMetricEntry> RecentAnalyticsLogs => _analyticsService.RecentAnalyticsLogs;
-    #endregion
-
-    #region Settings Properties
-    private double _temperature;
-    public double Temperature { get => _temperature; set { _temperature = value; OnPropertyChanged(); } }
-
-    private double _topP;
-    public double TopP { get => _topP; set { _topP = value; OnPropertyChanged(); } }
-
-    private int _maxTokens;
-    public int MaxTokens { get => _maxTokens; set { _maxTokens = value; OnPropertyChanged(); } }
-
-    private int _gpuLayerCount;
-    public int GpuLayerCount { get => _gpuLayerCount; set { _gpuLayerCount = value; OnPropertyChanged(); } }
-
-    private int _contextSize;
-    public int ContextSize { get => _contextSize; set { _contextSize = value; OnPropertyChanged(); } }
-
-    private double _repeatPenalty;
-    public double RepeatPenalty { get => _repeatPenalty; set { _repeatPenalty = value; OnPropertyChanged(); } }
-
-    private double _presencePenalty;
-    public double PresencePenalty { get => _presencePenalty; set { _presencePenalty = value; OnPropertyChanged(); } }
-
-    private double _frequencyPenalty;
-    public double FrequencyPenalty { get => _frequencyPenalty; set { _frequencyPenalty = value; OnPropertyChanged(); } }
-
-    private int _topK;
-    public int TopK { get => _topK; set { _topK = value; OnPropertyChanged(); } }
-
-    private int _seed;
-    public int Seed { get => _seed; set { _seed = value; OnPropertyChanged(); } }
-
-    private string _systemPrompt = string.Empty;
-
-    /// <summary>Built-in prompt text → preset name, built once (built-ins never change at runtime).</summary>
-    private static readonly Dictionary<string, string> _builtinPromptNameByText =
-        AppConstants.SystemPromptPresets.ToDictionary(kvp => kvp.Value, kvp => kvp.Key);
-
-    public string SystemPrompt
-    {
-        get => _systemPrompt;
-        set
-        {
-            if (_systemPrompt != value)
-            {
-                _systemPrompt = value;
-                OnPropertyChanged();
-
-                string? matchedPreset = null;
-                if (value != null && _builtinPromptNameByText.TryGetValue(value, out var builtinName))
-                {
-                    matchedPreset = builtinName;
-                }
-                else
-                {
-                    // Custom presets are user-editable at runtime, so scan them live.
-                    matchedPreset = _settings.CustomSystemPrompts.FirstOrDefault(kvp => kvp.Value == value).Key;
-                }
-
-                if (matchedPreset != null)
-                {
-                    if (_selectedPreset != matchedPreset)
-                    {
-                        _selectedPreset = matchedPreset;
-                        OnPropertyChanged(nameof(SelectedPreset));
-                        OnPropertyChanged(nameof(IsCustomPresetSelected));
-                    }
-                }
-                else
-                {
-                    if (_selectedPreset != null)
-                    {
-                        _selectedPreset = null;
-                        OnPropertyChanged(nameof(SelectedPreset));
-                        OnPropertyChanged(nameof(IsCustomPresetSelected));
-                    }
-                }
-            }
-        }
-    }
-
-    private int _ragChunkSize;
-    public int RagChunkSize { get => _ragChunkSize; set { _ragChunkSize = value; OnPropertyChanged(); } }
-
-    private int _ragOverlap;
-    public int RagOverlap { get => _ragOverlap; set { _ragOverlap = value; OnPropertyChanged(); } }
-
-    private double _speechRate;
-    public double SpeechRate
-    {
-        get => _speechRate;
-        set
-        {
-            _speechRate = value;
-            OnPropertyChanged();
-            _speechService.SetRate(value);
-        }
-    }
-
-    private string? _selectedVoiceName;
-    public string? SelectedVoiceName
-    {
-        get => _selectedVoiceName;
-        set
-        {
-            _selectedVoiceName = value;
-            OnPropertyChanged();
-            _speechService.SetVoice(value);
-        }
-    }
+    // Delegated InferenceSettings properties
+    public ObservableCollection<string> PromptPresets => InferenceSettings.PromptPresets;
+    public string? SelectedPreset { get => InferenceSettings.SelectedPreset; set => InferenceSettings.SelectedPreset = value; }
+    public bool IsCustomPresetSelected => InferenceSettings.IsCustomPresetSelected;
+    public List<string> InferenceProfiles => InferenceSettings.InferenceProfiles;
+    public string SelectedInferenceProfile { get => InferenceSettings.SelectedInferenceProfile; set => InferenceSettings.SelectedInferenceProfile = value; }
+    public double Temperature { get => InferenceSettings.Temperature; set => InferenceSettings.Temperature = value; }
+    public double TopP { get => InferenceSettings.TopP; set => InferenceSettings.TopP = value; }
+    public int MaxTokens { get => InferenceSettings.MaxTokens; set => InferenceSettings.MaxTokens = value; }
+    public int GpuLayerCount { get => InferenceSettings.GpuLayerCount; set => InferenceSettings.GpuLayerCount = value; }
+    public int ContextSize { get => InferenceSettings.ContextSize; set => InferenceSettings.ContextSize = value; }
+    public double RepeatPenalty { get => InferenceSettings.RepeatPenalty; set => InferenceSettings.RepeatPenalty = value; }
+    public double PresencePenalty { get => InferenceSettings.PresencePenalty; set => InferenceSettings.PresencePenalty = value; }
+    public double FrequencyPenalty { get => InferenceSettings.FrequencyPenalty; set => InferenceSettings.FrequencyPenalty = value; }
+    public int TopK { get => InferenceSettings.TopK; set => InferenceSettings.TopK = value; }
+    public int Seed { get => InferenceSettings.Seed; set => InferenceSettings.Seed = value; }
+    public string SystemPrompt { get => InferenceSettings.SystemPrompt; set => InferenceSettings.SystemPrompt = value; }
+    public int RagChunkSize { get => InferenceSettings.RagChunkSize; set => InferenceSettings.RagChunkSize = value; }
+    public int RagOverlap { get => InferenceSettings.RagOverlap; set => InferenceSettings.RagOverlap = value; }
+    public double SpeechRate { get => InferenceSettings.SpeechRate; set => InferenceSettings.SpeechRate = value; }
+    public string? SelectedVoiceName { get => InferenceSettings.SelectedVoiceName; set => InferenceSettings.SelectedVoiceName = value; }
     #endregion
 
     #region Commands
@@ -432,7 +261,7 @@ public class MainViewModel : ViewModelBase, IDisposable
     public ICommand DeleteDocumentCommand { get; }
     public ICommand UnloadModelCommand { get; }
     public ICommand ReloadModelCommand { get; }
-    public ICommand ToggleInspectorCommand { get; }
+    public ICommand ToggleInspectorCommand => Inspector.ToggleInspectorCommand;
     public ICommand ForkChatCommand { get; }
     public ICommand PurgeCacheCommand { get; }
     public ICommand SpeakMessageCommand { get; }
@@ -440,11 +269,11 @@ public class MainViewModel : ViewModelBase, IDisposable
     public ICommand SaveCustomPresetCommand { get; }
     public ICommand DeleteCustomPresetCommand { get; }
     public ICommand ExportConversationMarkdownCommand { get; }
-    public ICommand CopySnippetCommand { get; }
+    public ICommand CopySnippetCommand => Inspector.CopySnippetCommand;
     public ICommand ToggleDictationCommand { get; }
-    public ICommand SwitchInspectorTabCommand { get; }
+    public ICommand SwitchInspectorTabCommand => Inspector.SwitchInspectorTabCommand;
     public ICommand ResetSettingsCommand { get; }
-    public ICommand ClearAnalyticsCommand { get; }
+    public ICommand ClearAnalyticsCommand => Inspector.ClearAnalyticsCommand;
     #endregion
 
     public MainViewModel(
@@ -468,40 +297,61 @@ public class MainViewModel : ViewModelBase, IDisposable
         _speechService = speechService;
         _themeService = themeService;
 
+        Inspector = new InspectorViewModel(_analyticsService, s => StatusMessage = s);
+        Inspector.PropertyChanged += OnInspectorPropertyChanged;
+
+        InferenceSettings = new InferenceSettingsViewModel(
+            _settingsService,
+            _dialogService,
+            _speechService,
+            _themeService,
+            s => StatusMessage = s,
+            SaveAppSettingsAsync);
+        InferenceSettings.PropertyChanged += OnInferenceSettingsPropertyChanged;
+
+        ConversationManager = new ConversationManagerViewModel(
+            _storageService,
+            _dialogService,
+            () => _llamaService.ModelName,
+            s => StatusMessage = s,
+            SaveAppSettingsAsync);
+        ConversationManager.PropertyChanged += OnConversationManagerPropertyChanged;
+        ConversationManager.CurrentConversationChanged += OnCurrentConversationChanged;
+
         _speechService.SpeechRecognized += OnSpeechRecognized;
 
         LoadSettingsCommand = new AsyncRelayCommand(async _ => await LoadAppSettingsAsync());
         SaveSettingsCommand = new AsyncRelayCommand(async _ => await SaveAppSettingsAsync());
-        LoadModelCommand = new AsyncRelayCommand(async _ => await ExecuteLoadModelAsync(), _ => !IsGenerating);
-        UnloadModelCommand = new RelayCommand(_ => ExecuteUnloadModel(), _ => IsModelLoaded && !IsGenerating);
-        ReloadModelCommand = new AsyncRelayCommand(async _ => await ExecuteReloadModelAsync(), _ => !IsGenerating);
+        LoadModelCommand = new AsyncRelayCommand(async _ => await ExecuteLoadModelAsync(), _ => !IsBusy);
+        UnloadModelCommand = new RelayCommand(_ => ExecuteUnloadModel(), _ => IsModelLoaded && !IsBusy);
+        ReloadModelCommand = new AsyncRelayCommand(async _ => await ExecuteReloadModelAsync(), _ => !IsBusy);
         SendMessageCommand = new AsyncRelayCommand(async _ => await HandleUserPrompt(), _ => IsIdle && !string.IsNullOrWhiteSpace(UserInputText));
         StopGenerationCommand = new RelayCommand(_ => CancelGeneration(), _ => IsGenerating);
         ClearChatCommand = new RelayCommand(_ => ExecuteClearChat(), _ => IsModelLoaded && IsIdle);
         ExitCommand = new RelayCommand(_ => { Dispose(); Application.Current?.Shutdown(); });
 
-        NewConversationCommand = new RelayCommand(_ => CreateNewConversation());
-        CloseConversationCommand = new RelayCommand(obj => CloseConversation(obj as ChatConversation), obj => obj is ChatConversation);
+        NewConversationCommand = new RelayCommand(_ => ConversationManager.CreateNewConversation());
+        CloseConversationCommand = new RelayCommand(obj => ConversationManager.CloseConversation(obj as ChatConversation), obj => obj is ChatConversation);
         SelectConversationCommand = new RelayCommand(obj => CurrentConversation = obj as ChatConversation, obj => obj is ChatConversation);
-        RenameConversationCommand = new RelayCommand(obj => RenameConversation(obj as ChatConversation ?? CurrentConversation));
-        CloneConversationCommand = new RelayCommand(obj => CloneConversation(obj as ChatConversation ?? CurrentConversation), _ => IsIdle);
-        PurgeCacheCommand = new RelayCommand(_ => PurgeCurrentCache(), _ => IsIdle && IsModelLoaded);
+        RenameConversationCommand = new RelayCommand(obj => ConversationManager.RenameConversation(obj as ChatConversation ?? CurrentConversation));
+        CloneConversationCommand = new RelayCommand(obj => ConversationManager.CloneConversation(obj as ChatConversation ?? CurrentConversation), _ => IsIdle);
+        PurgeCacheCommand = new AsyncRelayCommand(async _ => await PurgeCurrentCacheAsync(), _ => IsIdle && IsModelLoaded);
 
-        SwitchToLightThemeCommand = new RelayCommand(_ => { _themeService.SwitchToLightTheme(); _settings.Theme = "Light"; _ = SaveAppSettingsAsync(); });
-        SwitchToDarkThemeCommand = new RelayCommand(_ => { _themeService.SwitchToDarkTheme(); _settings.Theme = "Dark"; _ = SaveAppSettingsAsync(); });
-        ExportConversationCommand = new AsyncRelayCommand(async _ => await ExportConversationAsync(), _ => CurrentConversation != null);
-        ImportConversationCommand = new AsyncRelayCommand(async _ => await ImportConversationAsync());
+        SwitchToLightThemeCommand = new RelayCommand(_ => { _themeService.SwitchToLightTheme(); InferenceSettings.Settings.Theme = "Light"; _ = SaveAppSettingsAsync(); });
+        SwitchToDarkThemeCommand = new RelayCommand(_ => { _themeService.SwitchToDarkTheme(); InferenceSettings.Settings.Theme = "Dark"; _ = SaveAppSettingsAsync(); });
+        ExportConversationCommand = new AsyncRelayCommand(async _ => await ConversationManager.ExportConversationAsync(), _ => CurrentConversation != null);
+        ImportConversationCommand = new AsyncRelayCommand(async _ => await ConversationManager.ImportConversationAsync());
         RegenerateResponseCommand = new AsyncRelayCommand(async obj => await RegenerateResponse(obj), _ => IsIdle && IsModelLoaded && ChatMessages.Count > 0);
-        MessageEditedCommand = new RelayCommand(_ =>
+        MessageEditedCommand = new AsyncRelayCommand(async _ =>
         {
             if (CurrentConversation != null && IsModelLoaded)
             {
                 InvalidateCurrentCache();
-                RestoreContextFromConversation(CurrentConversation);
+                await RestoreContextFromConversationAsync(CurrentConversation);
             }
         }, _ => IsIdle && IsModelLoaded);
 
-        DeleteMessageCommand = new RelayCommand(obj =>
+        DeleteMessageCommand = new AsyncRelayCommand(async obj =>
         {
             if (obj is ChatMessage msg && ChatMessages.Contains(msg))
             {
@@ -509,7 +359,7 @@ public class MainViewModel : ViewModelBase, IDisposable
                 if (CurrentConversation != null && IsModelLoaded)
                 {
                     InvalidateCurrentCache();
-                    RestoreContextFromConversation(CurrentConversation);
+                    await RestoreContextFromConversationAsync(CurrentConversation);
                 }
             }
         }, _ => IsIdle);
@@ -548,25 +398,12 @@ public class MainViewModel : ViewModelBase, IDisposable
             }
         });
 
-        ToggleInspectorCommand = new RelayCommand(_ => ShowInspector = !ShowInspector);
-        ForkChatCommand = new RelayCommand(obj => ForkChat(obj as ChatMessage), obj => obj is ChatMessage && IsIdle);
+        ForkChatCommand = new RelayCommand(obj => ConversationManager.ForkChat(obj as ChatMessage), obj => obj is ChatMessage && IsIdle);
         SpeakMessageCommand = new RelayCommand(obj => _speechService.Speak(obj as string ?? string.Empty, SpeechRate, SelectedVoiceName), _ => _speechService.IsTtsAvailable);
         StopSpeakingCommand = new RelayCommand(_ => _speechService.StopSpeaking(), _ => _speechService.IsTtsAvailable);
-        SaveCustomPresetCommand = new RelayCommand(_ => SaveCustomPreset(), _ => IsIdle);
-        DeleteCustomPresetCommand = new RelayCommand(_ => DeleteCustomPreset(), _ => IsCustomPresetSelected && IsIdle);
-        ExportConversationMarkdownCommand = new AsyncRelayCommand(async _ => await ExportConversationMarkdownAsync(), _ => CurrentConversation != null);
-        CopySnippetCommand = new RelayCommand(obj =>
-        {
-            if (obj is string text && !string.IsNullOrEmpty(text))
-            {
-                try
-                {
-                    Clipboard.SetText(text);
-                    StatusMessage = "Snippet copied to clipboard";
-                }
-                catch { }
-            }
-        });
+        SaveCustomPresetCommand = new RelayCommand(_ => InferenceSettings.SaveCustomPreset(), _ => IsIdle);
+        DeleteCustomPresetCommand = new RelayCommand(_ => InferenceSettings.DeleteCustomPreset(), _ => IsCustomPresetSelected && IsIdle);
+        ExportConversationMarkdownCommand = new AsyncRelayCommand(async _ => await ConversationManager.ExportConversationMarkdownAsync(), _ => CurrentConversation != null);
 
         ToggleDictationCommand = new RelayCommand(_ =>
         {
@@ -575,147 +412,63 @@ public class MainViewModel : ViewModelBase, IDisposable
             StatusMessage = _speechService.IsDictating ? "Listening... Speak now." : "Dictation stopped.";
         }, _ => IsIdle && IsDictationAvailable);
 
-        SwitchInspectorTabCommand = new RelayCommand(tab => SelectedInspectorTab = tab as string ?? "RAG");
-        ResetSettingsCommand = new RelayCommand(_ => ResetSettingsToDefault());
-        ClearAnalyticsCommand = new RelayCommand(_ => ClearAnalyticsLogs());
+        ResetSettingsCommand = new RelayCommand(_ => InferenceSettings.ResetToDefaults());
 
         _ = _analyticsService.LoadAnalyticsAsync();
 
-        var conversationsView = System.Windows.Data.CollectionViewSource.GetDefaultView(Conversations);
-        if (conversationsView != null)
-        {
-            conversationsView.Filter = FilterConversations;
-        }
-
-        var conv = new ChatConversation { Title = AppConstants.FIRST_CONVERSATION_TITLE };
-        conv.Messages.Add(new ChatMessage { Author = AppConstants.ROLE_SYSTEM, Text = AppConstants.MESSAGE_WELCOME, AuthorBrush = Brushes.DarkSlateGray });
-        Conversations.Add(conv);
-        CurrentConversation = conv;
+        ConversationManager.EnsureDefaultConversation();
         UpdateContextUsage();
+    }
+
+    private void OnInspectorPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(e.PropertyName))
+            OnPropertyChanged(e.PropertyName);
+    }
+
+    private void OnInferenceSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(e.PropertyName))
+            OnPropertyChanged(e.PropertyName);
+    }
+
+    private void OnConversationManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(e.PropertyName))
+            OnPropertyChanged(e.PropertyName);
+
+        if (e.PropertyName == nameof(ConversationManagerViewModel.CurrentConversation))
+        {
+            OnPropertyChanged(nameof(ChatMessages));
+        }
+    }
+
+    private void OnCurrentConversationChanged(object? sender, ChatConversation? conv)
+    {
+        if (conv != null && IsModelLoaded)
+        {
+            _ = RestoreContextFromConversationAsync(conv);
+        }
+        else
+        {
+            UpdateContextUsage();
+        }
     }
 
     #region Core Methods
 
-    public void ApplyInferenceProfile(string profileName)
-    {
-        if (!AppConstants.InferenceProfiles.TryGetValue(profileName, out var profile))
-        {
-            return;
-        }
+    public void ApplyInferenceProfile(string profileName) =>
+        InferenceSettings.ApplyInferenceProfile(profileName);
 
-        Temperature = profile.Temperature;
-        TopP = profile.TopP;
-        TopK = profile.TopK;
-        RepeatPenalty = profile.RepeatPenalty;
-        PresencePenalty = profile.PresencePenalty;
-        FrequencyPenalty = profile.FrequencyPenalty;
-        string displayName = profileName == "Deterministic / Exact" ? "Deterministic" : profileName;
-        StatusMessage = $"Applied '{displayName}' profile";
-    }
-
-    private void CloneConversation(ChatConversation? sourceConv)
-    {
-        if (sourceConv == null) return;
-
-        var cloned = new ChatConversation
-        {
-            Title = $"{sourceConv.Title} (Copy)",
-            LastUsedModelPath = sourceConv.LastUsedModelPath
-        };
-
-        foreach (var msg in sourceConv.Messages)
-        {
-            cloned.Messages.Add(CloneMessage(msg));
-        }
-
-        foreach (var doc in sourceConv.AttachedDocuments)
-        {
-            cloned.AttachedDocuments.Add(CloneAttachedDocumentWithOffload(doc));
-        }
-
-        Conversations.Add(cloned);
-        CurrentConversation = cloned;
-        _ = SaveAppSettingsAsync();
-        StatusMessage = $"Duplicated chat '{sourceConv.Title}'.";
-    }
-
-    /// <summary>
-    /// Copies a message for clone/fork. Metrics are only transferred when the
-    /// source actually has them: ChatMessage.Metrics' setter forces
-    /// HasMetrics=true, so unconditional assignment would fabricate metrics on
-    /// plain user/system messages.
-    /// </summary>
-    private static ChatMessage CloneMessage(ChatMessage msg)
-    {
-        var clone = new ChatMessage
-        {
-            Author = msg.Author,
-            AuthorBrush = msg.AuthorBrush,
-            BubbleBackground = msg.BubbleBackground,
-            Alignment = msg.Alignment,
-            Timestamp = msg.Timestamp,
-            Text = msg.Text
-        };
-        if (msg.HasMetrics)
-        {
-            clone.Metrics = msg.Metrics;
-        }
-        return clone;
-    }
-
-    /// <summary>
-    /// Copies an attached document for clone/fork: fresh Id, same metadata and
-    /// in-memory text, plus a copy of the offloaded text file so RAG keeps
-    /// working after restart. Falls back to in-memory text when the file copy fails.
-    /// </summary>
-    private static AttachedDocument CloneAttachedDocumentWithOffload(AttachedDocument doc)
-    {
-        var newDoc = new AttachedDocument
-        {
-            FileName = doc.FileName,
-            FullPath = doc.FullPath,
-            FileSize = doc.FileSize,
-            AttachedAt = doc.AttachedAt,
-            ExtractedText = doc.ExtractedText
-        };
-
-        if (!string.IsNullOrEmpty(doc.ExtractedText))
-        {
-            try
-            {
-                string sourcePath = Path.Combine("Data", "Documents", $"{doc.Id}.txt");
-                if (File.Exists(sourcePath))
-                {
-                    string destPath = Path.Combine("Data", "Documents", $"{newDoc.Id}.txt");
-                    string? destDir = Path.GetDirectoryName(destPath);
-                    if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
-                    File.Copy(sourcePath, destPath, overwrite: true);
-                }
-                else
-                {
-                    string destPath = Path.Combine("Data", "Documents", $"{newDoc.Id}.txt");
-                    string? destDir = Path.GetDirectoryName(destPath);
-                    if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
-                    File.WriteAllText(destPath, doc.ExtractedText);
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Failed to copy offloaded document: {ex.Message}");
-            }
-        }
-
-        return newDoc;
-    }
-
-    private void PurgeCurrentCache()
+    private async Task PurgeCurrentCacheAsync()
     {
         if (CurrentConversation == null || !_llamaService.IsModelLoaded) return;
 
         InvalidateCurrentCache();
         try
         {
-            _llamaService.InitializeSession(SystemPrompt);
+            string systemPrompt = SystemPrompt;
+            await Task.Run(() => _llamaService.InitializeSession(systemPrompt));
             UpdateContextUsage();
             StatusMessage = "Session KV cache purged successfully.";
         }
@@ -732,8 +485,8 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         try
         {
-            _settings = await _settingsService.LoadSettingsAsync();
-            ApplySettings(_settings);
+            var settings = await _settingsService.LoadSettingsAsync();
+            InferenceSettings.ApplySettings(settings);
 
             var loadedConvs = await _storageService.LoadConversationsAsync();
             if (loadedConvs != null && loadedConvs.Count > 0)
@@ -745,22 +498,20 @@ public class MainViewModel : ViewModelBase, IDisposable
 
             _storageService.PruneOldCacheFiles(7);
 
-            if (!string.IsNullOrEmpty(_settings.LastModelPath) && File.Exists(_settings.LastModelPath))
+            if (!string.IsNullOrEmpty(settings.LastModelPath) && File.Exists(settings.LastModelPath))
             {
-                await LoadModelAsync(_settings.LastModelPath);
+                await LoadModelAsync(settings.LastModelPath);
             }
             else
             {
-                EnsureDefaultConversation();
+                ConversationManager.EnsureDefaultConversation();
                 StatusMessage = "Ready";
             }
         }
         catch (Exception ex)
         {
-            // Startup must never leave the app without a usable conversation,
-            // even if settings/conversation loading throws unexpectedly.
             System.Diagnostics.Debug.WriteLine($"Failed to load app settings: {ex}");
-            EnsureDefaultConversation();
+            ConversationManager.EnsureDefaultConversation();
             StatusMessage = "Started with default settings (saved data could not be loaded)";
         }
         finally
@@ -769,84 +520,17 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private void ApplySettings(AppSettings settings)
-    {
-        Temperature = settings.Temperature;
-        TopP = settings.TopP;
-        MaxTokens = settings.MaxTokens;
-        GpuLayerCount = settings.GpuLayerCount;
-        ContextSize = settings.ContextSize;
-
-        RebuildPromptPresets();
-
-        SystemPrompt = settings.SystemPrompt;
-        RepeatPenalty = settings.RepeatPenalty;
-        PresencePenalty = settings.PresencePenalty;
-        FrequencyPenalty = settings.FrequencyPenalty;
-        TopK = settings.TopK;
-        Seed = settings.Seed;
-        RagChunkSize = settings.RagChunkSize;
-        RagOverlap = settings.RagOverlap;
-        SpeechRate = settings.SpeechRate;
-        SelectedVoiceName = settings.SelectedVoiceName;
-
-        if (string.IsNullOrEmpty(SelectedVoiceName) && AvailableVoices.Count > 0)
-        {
-            SelectedVoiceName = AvailableVoices.FirstOrDefault();
-        }
-
-        if (!string.IsNullOrEmpty(settings.Theme))
-        {
-            _themeService.ApplyTheme(settings.Theme);
-        }
-    }
-
     private async Task SaveAppSettingsAsync()
     {
         try
         {
-            UpdateSettingsFromUI();
-            await _settingsService.SaveSettingsAsync(_settings);
+            InferenceSettings.UpdateSettingsFromUI();
+            await _settingsService.SaveSettingsAsync(InferenceSettings.Settings);
             await _storageService.SaveConversationsAsync(Conversations);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Failed to save settings: {ex.Message}");
-        }
-    }
-
-    private void UpdateSettingsFromUI()
-    {
-        _settings.Temperature = Temperature;
-        _settings.TopP = TopP;
-        _settings.MaxTokens = MaxTokens;
-        _settings.GpuLayerCount = GpuLayerCount;
-        _settings.ContextSize = ContextSize;
-        _settings.SystemPrompt = SystemPrompt;
-        _settings.RepeatPenalty = RepeatPenalty;
-        _settings.PresencePenalty = PresencePenalty;
-        _settings.FrequencyPenalty = FrequencyPenalty;
-        _settings.TopK = TopK;
-        _settings.Seed = Seed;
-        _settings.RagChunkSize = RagChunkSize;
-        _settings.RagOverlap = RagOverlap;
-        _settings.SpeechRate = SpeechRate;
-        _settings.SelectedVoiceName = SelectedVoiceName;
-        _settings.Theme = _themeService.CurrentTheme;
-    }
-
-    private void EnsureDefaultConversation()
-    {
-        if (Conversations.Count == 0)
-        {
-            var conv = new ChatConversation { Title = AppConstants.FIRST_CONVERSATION_TITLE };
-            conv.Messages.Add(new ChatMessage { Author = AppConstants.ROLE_SYSTEM, Text = AppConstants.MESSAGE_WELCOME, AuthorBrush = Brushes.DarkSlateGray });
-            Conversations.Add(conv);
-            CurrentConversation = conv;
-        }
-        else if (CurrentConversation == null && Conversations.Count > 0)
-        {
-            CurrentConversation = Conversations[0];
         }
     }
 
@@ -866,7 +550,7 @@ public class MainViewModel : ViewModelBase, IDisposable
             _llamaService.UnloadModel();
             IsModelLoaded = false;
             ModelName = "No Model Loaded";
-            _settings.LastModelPath = null;
+            InferenceSettings.Settings.LastModelPath = null;
 
             StatusMessage = "Model unloaded";
             UpdateContextUsage();
@@ -880,7 +564,7 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     private async Task ExecuteReloadModelAsync()
     {
-        string? path = _llamaService.IsModelLoaded ? _llamaService.ModelPath : _settings.LastModelPath;
+        string? path = _llamaService.IsModelLoaded ? _llamaService.ModelPath : InferenceSettings.Settings.LastModelPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             _dialogService.ShowErrorDialog("No loaded or previously selected model to reload.");
@@ -905,7 +589,6 @@ public class MainViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        IsGenerating = true;
         IsModelLoaded = false;
         LoadingState = AppLoadingState.LoadingModel;
         StatusMessage = "Loading model...";
@@ -920,7 +603,7 @@ public class MainViewModel : ViewModelBase, IDisposable
 
             await _llamaService.LoadModelAsync(modelPath, parameters);
 
-            _settings.LastModelPath = modelPath;
+            InferenceSettings.Settings.LastModelPath = modelPath;
             ModelName = _llamaService.ModelName;
             _llamaService.InitializeSession(SystemPrompt);
 
@@ -931,53 +614,14 @@ public class MainViewModel : ViewModelBase, IDisposable
         catch (Exception ex)
         {
             _dialogService.ShowErrorDialog($"Failed to load model: {ex.Message}");
-            ChatMessages.Add(new ChatMessage { Author = AppConstants.ROLE_ERROR, Text = string.Format(AppConstants.MESSAGE_LOAD_FAILED, ex.Message), AuthorBrush = Brushes.Red });
+            ChatMessages.Add(new ChatMessage { Author = AppConstants.ROLE_ERROR, Text = string.Format(AppConstants.MESSAGE_LOAD_FAILED, ex.Message) });
             ModelName = "Load Failed";
-            _settings.LastModelPath = null;
+            InferenceSettings.Settings.LastModelPath = null;
             StatusMessage = "Model load failed";
         }
         finally
         {
-            IsGenerating = false;
             LoadingState = AppLoadingState.Idle;
-        }
-    }
-
-    private void CreateNewConversation()
-    {
-        var conv = new ChatConversation { Title = string.Format(AppConstants.DEFAULT_CONVERSATION_TITLE, Conversations.Count + 1) };
-        Conversations.Add(conv);
-        CurrentConversation = conv;
-    }
-
-    private void RenameConversation(ChatConversation? conv)
-    {
-        if (conv == null) return;
-        string? newTitle = _dialogService.ShowPromptInputDialog("Rename Conversation", "Enter new conversation title:");
-        if (!string.IsNullOrWhiteSpace(newTitle))
-        {
-            conv.Title = newTitle.Trim();
-            _ = SaveAppSettingsAsync();
-            StatusMessage = $"Conversation renamed to '{conv.Title}'.";
-        }
-    }
-
-    private void CloseConversation(ChatConversation? conv)
-    {
-        if (conv == null) return;
-        if (Conversations.Contains(conv))
-        {
-            foreach (var doc in conv.AttachedDocuments)
-            {
-                _storageService.DeleteDocumentOffload(doc.Id);
-            }
-
-            _storageService.InvalidateConversationCache(conv.Id);
-            Conversations.Remove(conv);
-            if (CurrentConversation == conv)
-            {
-                CurrentConversation = Conversations.Count > 0 ? Conversations[0] : null;
-            }
         }
     }
 
@@ -989,41 +633,12 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private void ForkChat(ChatMessage? targetMsg)
-    {
-        if (targetMsg == null || CurrentConversation == null) return;
-
-        int index = CurrentConversation.Messages.IndexOf(targetMsg);
-        if (index < 0) return;
-
-        var newConv = new ChatConversation
-        {
-            Title = $"{CurrentConversation.Title} (Fork)",
-            LastUsedModelPath = CurrentConversation.LastUsedModelPath
-        };
-
-        for (int i = 0; i <= index; i++)
-        {
-            newConv.Messages.Add(CloneMessage(CurrentConversation.Messages[i]));
-        }
-
-        foreach (var doc in CurrentConversation.AttachedDocuments)
-        {
-            newConv.AttachedDocuments.Add(CloneAttachedDocumentWithOffload(doc));
-        }
-
-        Conversations.Add(newConv);
-        CurrentConversation = newConv;
-        _ = _storageService.SaveConversationsAsync(Conversations);
-        StatusMessage = $"Forked conversation up to message {index + 1}.";
-    }
-
     private async Task ExecuteAttachDocumentAsync()
     {
         if (CurrentConversation == null) return;
 
         var filename = _dialogService.ShowOpenFileDialog(
-            "Supported Documents (*.pdf;*.txt;*.md;*.cs;*.py;*.js;*.ts;*.json;*.csv)|*.pdf;*.txt;*.md;*.cs;*.py;*.js;*.ts;*.json;*.csv|PDF Files (*.pdf)|*.pdf|Text Files (*.txt;*.md)|*.txt;*.md|All Files (*.*)|*.*", 
+            "Supported Documents (*.pdf;*.txt;*.md;*.cs;*.py;*.js;*.ts;*.json;*.csv)|*.pdf;*.txt;*.md;*.cs;*.py;*.js;*.ts;*.json;*.csv|PDF Files (*.pdf)|*.pdf|Text Files (*.txt;*.md)|*.txt;*.md|All Files (*.*)|*.*",
             "Select a Document or Code File to Attach");
 
         if (string.IsNullOrEmpty(filename)) return;
@@ -1116,27 +731,15 @@ public class MainViewModel : ViewModelBase, IDisposable
                 FileSize = new FileInfo(filename).Length
             };
 
-            try
-            {
-                string docDir = Path.Combine("Data", "Documents");
-                Directory.CreateDirectory(docDir);
-                string docPath = Path.Combine(docDir, $"{doc.Id}.txt");
-                await AtomicFileHelper.WriteAllTextAtomicAsync(docPath, text).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Failed to offload document text: {ex.Message}");
-            }
+            await _storageService.SaveDocumentOffloadAsync(doc.Id, text);
 
             CurrentConversation.AttachedDocuments.Add(doc);
 
-            var msg = new ChatMessage
+            ChatMessages.Add(new ChatMessage
             {
                 Author = AppConstants.ROLE_SYSTEM,
-                Text = $"📎 Attached Document: **{doc.FileName}** ({detailsLabel})",
-                AuthorBrush = Brushes.DarkSlateGray
-            };
-            ChatMessages.Add(msg);
+                Text = $"📎 Attached Document: **{doc.FileName}** ({detailsLabel})"
+            });
             StatusMessage = $"Document '{doc.FileName}' attached ({detailsLabel}).";
             InvalidateCurrentCache();
         }
@@ -1151,13 +754,14 @@ public class MainViewModel : ViewModelBase, IDisposable
         if (CurrentConversation == null) return;
 
         CurrentConversation.Messages.Clear();
-        CurrentConversation.Messages.Add(new ChatMessage { Author = AppConstants.ROLE_SYSTEM, Text = AppConstants.MESSAGE_CHAT_CLEARED, AuthorBrush = Brushes.DarkSlateGray });
+        CurrentConversation.Messages.Add(new ChatMessage { Author = AppConstants.ROLE_SYSTEM, Text = AppConstants.MESSAGE_CHAT_CLEARED });
         InvalidateCurrentCache();
 
         try
         {
             _llamaService.InitializeSession(SystemPrompt);
             StatusMessage = "Chat cleared";
+            UpdateContextUsage();
         }
         catch (Exception ex)
         {
@@ -1199,20 +803,26 @@ public class MainViewModel : ViewModelBase, IDisposable
         else return;
 
         InvalidateCurrentCache();
-        RestoreContextFromConversation(CurrentConversation);
-        await HandleUserPrompt(prompt);
+        await HandleUserPrompt(prompt, forceRestoreContext: true);
     }
 
-    private void RestoreContextFromConversation(ChatConversation conversation)
+    private async Task RestoreContextFromConversationAsync(ChatConversation conversation)
     {
         if (!_llamaService.IsModelLoaded) return;
 
         try
         {
-            string cachePath = Path.Combine("Data", "Cache", $"{conversation.Id}.bin");
+            string cachePath = _storageService.GetConversationCachePath(conversation.Id);
+            string systemPrompt = SystemPrompt;
+            int maxTokens = MaxTokens;
+            int fallbackContextSize = ContextSize;
 
-            int estimatedTokens = _llamaService.CountTokens(SystemPrompt);
-            foreach (var m in conversation.Messages)
+            var messagesSnapshot = conversation.Messages
+                .Select(m => (m.Author, m.Text))
+                .ToList();
+
+            int estimatedTokens = _llamaService.CountTokens(systemPrompt);
+            foreach (var m in messagesSnapshot)
             {
                 if (m.Author == AppConstants.ROLE_USER || m.Author == AppConstants.ROLE_ASSISTANT)
                 {
@@ -1220,17 +830,19 @@ public class MainViewModel : ViewModelBase, IDisposable
                 }
             }
 
-            int limit = _llamaService.IsModelLoaded ? _llamaService.ContextSize : ContextSize;
+            int limit = _llamaService.IsModelLoaded ? _llamaService.ContextSize : fallbackContextSize;
             if (limit <= 0) limit = AppConstants.DEFAULT_CONTEXT_SIZE;
 
-            if (estimatedTokens < (limit - MaxTokens - 200) &&
+            var history = GetPrunedHistory(conversation);
+
+            if (estimatedTokens < (limit - maxTokens - 200) &&
                 conversation.LastUsedModelPath == _llamaService.ModelPath &&
+                !string.IsNullOrEmpty(cachePath) &&
                 File.Exists(cachePath))
             {
                 try
                 {
-                    var cachedHistory = GetPrunedHistory(conversation);
-                    _llamaService.LoadState(cachePath, SystemPrompt, cachedHistory);
+                    await Task.Run(() => _llamaService.LoadState(cachePath, systemPrompt, history));
                     StatusMessage = "Context restored from KV cache (Instant)";
                     UpdateContextUsage();
                     return;
@@ -1241,8 +853,7 @@ public class MainViewModel : ViewModelBase, IDisposable
                 }
             }
 
-            var history = GetPrunedHistory(conversation);
-            _llamaService.RestoreSession(SystemPrompt, history);
+            await Task.Run(() => _llamaService.RestoreSession(systemPrompt, history));
             StatusMessage = "Context restored from history (Replayed)";
             UpdateContextUsage();
         }
@@ -1298,7 +909,7 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         if (!_llamaService.IsModelLoaded)
         {
-            SetContextUsageUI($"0 / {limit}", Brushes.Gray);
+            SetContextUsageUI($"0 / {limit}", ContextUsageLevel.Inactive);
             return;
         }
 
@@ -1317,34 +928,33 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
 
         string usageText = $"{count} / {limit}";
-        SolidColorBrush usageBrush = count > limit * 0.9
-            ? new SolidColorBrush(Color.FromRgb(220, 53, 69))
+        var level = count > limit * 0.9
+            ? ContextUsageLevel.Critical
             : count > limit * 0.7
-                ? new SolidColorBrush(Color.FromRgb(253, 126, 20))
-                : new SolidColorBrush(Color.FromRgb(40, 167, 69));
+                ? ContextUsageLevel.Warning
+                : ContextUsageLevel.Normal;
 
-        usageBrush.Freeze();
-        SetContextUsageUI(usageText, usageBrush);
+        SetContextUsageUI(usageText, level);
     }
 
-    private void SetContextUsageUI(string text, Brush brush)
+    private void SetContextUsageUI(string text, ContextUsageLevel level)
     {
         if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
         {
             Application.Current.Dispatcher.Invoke(() =>
             {
                 ContextUsageString = text;
-                ContextUsageBrush = brush;
+                ContextUsageLevel = level;
             });
         }
         else
         {
             ContextUsageString = text;
-            ContextUsageBrush = brush;
+            ContextUsageLevel = level;
         }
     }
 
-    private async Task HandleUserPrompt(string? promptOverride = null)
+    private async Task HandleUserPrompt(string? promptOverride = null, bool forceRestoreContext = false)
     {
         var prompt = promptOverride ?? UserInputText;
         if (string.IsNullOrWhiteSpace(prompt)) return;
@@ -1369,21 +979,16 @@ public class MainViewModel : ViewModelBase, IDisposable
         LoadingState = AppLoadingState.Generating;
         StatusMessage = "Retrieving context and generating...";
 
-        // RAG retrieval
         var (contextText, snippets) = await _ragService.RetrieveRelevantContextAsync(
             prompt,
             currentConv.AttachedDocuments,
             RagChunkSize,
             RagOverlap);
 
-        RetrievedSnippets.Clear();
-        foreach (var s in snippets) RetrievedSnippets.Add(s);
-        OnPropertyChanged(nameof(HasRetrievedSnippets));
+        Inspector.UpdateSnippets(snippets);
 
         if (!string.IsNullOrEmpty(contextText))
         {
-            // Drop stale injected context so the visible transcript, token
-            // accounting, and replayed history never accumulate duplicates.
             for (int i = ChatMessages.Count - 1; i >= 0; i--)
             {
                 var existing = ChatMessages[i];
@@ -1394,35 +999,31 @@ public class MainViewModel : ViewModelBase, IDisposable
                 }
             }
 
-            var contextMessage = new ChatMessage
+            ChatMessages.Add(new ChatMessage
             {
                 Author = AppConstants.ROLE_SYSTEM,
-                Text = $"[System Context from Documents]\n{contextText}",
-                AuthorBrush = Brushes.Gray
-            };
+                Text = $"[System Context from Documents]\n{contextText}"
+            });
 
-            ChatMessages.Add(contextMessage);
             InvalidateCurrentCache();
-            RestoreContextFromConversation(currentConv);
+            await RestoreContextFromConversationAsync(currentConv);
+        }
+        else if (forceRestoreContext)
+        {
+            await RestoreContextFromConversationAsync(currentConv);
         }
 
         var userMessage = new ChatMessage
         {
             Author = AppConstants.ROLE_USER,
-            Text = prompt,
-            Alignment = HorizontalAlignment.Right,
-            AuthorBrush = Brushes.DodgerBlue,
-            BubbleBackground = new SolidColorBrush(Color.FromRgb(AppConstants.Colors.USER_R, AppConstants.Colors.USER_G, AppConstants.Colors.USER_B))
+            Text = prompt
         };
         ChatMessages.Add(userMessage);
 
         var assistantMessage = new ChatMessage
         {
             Author = AppConstants.ROLE_ASSISTANT,
-            Text = "▍",
-            Alignment = HorizontalAlignment.Left,
-            AuthorBrush = Brushes.DarkGreen,
-            BubbleBackground = new SolidColorBrush(Color.FromRgb(AppConstants.Colors.ASSISTANT_R, AppConstants.Colors.ASSISTANT_G, AppConstants.Colors.ASSISTANT_B))
+            Text = "▍"
         };
         ChatMessages.Add(assistantMessage);
 
@@ -1463,7 +1064,6 @@ public class MainViewModel : ViewModelBase, IDisposable
                     tokenBuffer.Append(text);
                     latestMetrics = metrics;
 
-                    // Flush buffer every 40ms or when punctuation/newline arrives for smooth 60fps streaming
                     var now = DateTime.UtcNow;
                     if ((now - lastFlushTime).TotalMilliseconds >= 40 || text.Contains('\n'))
                     {
@@ -1485,7 +1085,6 @@ public class MainViewModel : ViewModelBase, IDisposable
                     }
                 }
 
-                // Final flush
                 if (tokenBuffer.Length > 0 || firstToken)
                 {
                     string remaining = tokenBuffer.ToString();
@@ -1504,17 +1103,18 @@ public class MainViewModel : ViewModelBase, IDisposable
 
                 try
                 {
-                    string cacheDir = Path.Combine("Data", "Cache");
-                    Directory.CreateDirectory(cacheDir);
-                    string cachePath = Path.Combine(cacheDir, $"{currentConv.Id}.bin");
-                    _llamaService.SaveState(cachePath);
+                    string cachePath = _storageService.GetConversationCachePath(currentConv.Id);
+                    if (!string.IsNullOrEmpty(cachePath))
+                    {
+                        _llamaService.SaveState(cachePath);
+                    }
 
                     Application.Current?.Dispatcher?.Invoke(() =>
                     {
                         currentConv.LastUsedModelPath = _llamaService.ModelPath;
                         UpdateContextUsage();
                         _analyticsService.LogGenerationMetric(_llamaService.ModelName, assistantMessage.Metrics.TokenCount, assistantMessage.Metrics.ElapsedTime.TotalSeconds, assistantMessage.Metrics.TokensPerSecond);
-                        NotifyAnalyticsProperties();
+                        Inspector.NotifyAnalyticsProperties();
                     });
                 }
                 catch (Exception ex)
@@ -1538,7 +1138,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
         finally
         {
-            System.Threading.Interlocked.Exchange(ref _cts, null)?.Dispose();
+            Interlocked.Exchange(ref _cts, null)?.Dispose();
             IsGenerating = false;
             LoadingState = AppLoadingState.Idle;
             UpdateContextUsage();
@@ -1572,172 +1172,15 @@ public class MainViewModel : ViewModelBase, IDisposable
         });
     }
 
-    private void RebuildPromptPresets()
-    {
-        var previousSelection = SelectedPreset;
-        PromptPresets.Clear();
-        foreach (var preset in AppConstants.SystemPromptPresets.Keys)
-        {
-            PromptPresets.Add(preset);
-        }
-        if (_settings.CustomSystemPrompts != null)
-        {
-            foreach (var preset in _settings.CustomSystemPrompts.Keys)
-            {
-                PromptPresets.Add(preset);
-            }
-        }
-
-        if (previousSelection != null && PromptPresets.Contains(previousSelection))
-        {
-            SelectedPreset = previousSelection;
-        }
-    }
-
-    private void SaveCustomPreset()
-    {
-        if (string.IsNullOrWhiteSpace(SystemPrompt))
-        {
-            _dialogService.ShowErrorDialog("Cannot save an empty system prompt.");
-            return;
-        }
-
-        string? presetName = _dialogService.ShowPromptInputDialog("Save System Prompt Preset", "Enter preset name:");
-        if (string.IsNullOrEmpty(presetName)) return;
-
-        if (AppConstants.SystemPromptPresets.ContainsKey(presetName))
-        {
-            _dialogService.ShowErrorDialog($"'{presetName}' is a read-only default preset and cannot be overwritten.");
-            return;
-        }
-
-        if (_settingsService.AddCustomPreset(presetName, SystemPrompt))
-        {
-            _ = SaveAppSettingsAsync();
-            RebuildPromptPresets();
-            SelectedPreset = presetName;
-            StatusMessage = $"Saved preset '{presetName}'.";
-        }
-    }
-
-    private void DeleteCustomPreset()
-    {
-        if (string.IsNullOrEmpty(SelectedPreset)) return;
-
-        if (AppConstants.SystemPromptPresets.ContainsKey(SelectedPreset))
-        {
-            _dialogService.ShowErrorDialog("Default presets cannot be deleted.");
-            return;
-        }
-
-        var name = SelectedPreset;
-        if (_settingsService.DeleteCustomPreset(name))
-        {
-            _ = SaveAppSettingsAsync();
-            RebuildPromptPresets();
-            SelectedPreset = null;
-            StatusMessage = $"Deleted preset '{name}'.";
-        }
-    }
-
-    private async Task ExportConversationAsync()
-    {
-        if (CurrentConversation == null) return;
-        var filename = _dialogService.ShowSaveFileDialog("JSON Files (*.json)|*.json", "Export Conversation");
-        if (string.IsNullOrEmpty(filename)) return;
-
-        try
-        {
-            await _storageService.ExportConversationJsonAsync(CurrentConversation, filename);
-            StatusMessage = "Conversation exported";
-        }
-        catch (Exception ex)
-        {
-            _dialogService.ShowErrorDialog($"Failed to export: {ex.Message}");
-        }
-    }
-
-    private async Task ImportConversationAsync()
-    {
-        var filename = _dialogService.ShowOpenFileDialog("JSON Files (*.json)|*.json", "Import Conversation");
-        if (string.IsNullOrEmpty(filename)) return;
-
-        try
-        {
-            var conv = await _storageService.ImportConversationJsonAsync(filename);
-            if (conv != null)
-            {
-                Conversations.Add(conv);
-                CurrentConversation = conv;
-                StatusMessage = "Conversation imported";
-            }
-        }
-        catch (Exception ex)
-        {
-            _dialogService.ShowErrorDialog($"Failed to import: {ex.Message}");
-        }
-    }
-
-    private async Task ExportConversationMarkdownAsync()
-    {
-        if (CurrentConversation == null) return;
-        var filename = _dialogService.ShowSaveFileDialog("Markdown Files (*.md)|*.md", "Export Conversation to Markdown");
-        if (string.IsNullOrEmpty(filename)) return;
-
-        try
-        {
-            await _storageService.ExportConversationMarkdownAsync(CurrentConversation, _llamaService.ModelName, filename);
-            StatusMessage = "Conversation exported to Markdown";
-        }
-        catch (Exception ex)
-        {
-            _dialogService.ShowErrorDialog($"Failed to export: {ex.Message}");
-        }
-    }
-
-    private void ResetSettingsToDefault()
-    {
-        _settings = _settingsService.ResetToDefaults(_settings);
-        ApplySettings(_settings);
-        _ = SaveAppSettingsAsync();
-        StatusMessage = "Settings reset to defaults";
-    }
-
-    private void ClearAnalyticsLogs()
-    {
-        _analyticsService.ClearLogs();
-        NotifyAnalyticsProperties();
-        StatusMessage = "Performance statistics cleared";
-    }
-
-    private void NotifyAnalyticsProperties()
-    {
-        OnPropertyChanged(nameof(AnalyticsLogs));
-        OnPropertyChanged(nameof(RecentAnalyticsLogs));
-        OnPropertyChanged(nameof(LifetimeTotalTokens));
-        OnPropertyChanged(nameof(LifetimeTotalSeconds));
-        OnPropertyChanged(nameof(LifetimeAverageTps));
-        OnPropertyChanged(nameof(LifetimeMaxTps));
-        OnPropertyChanged(nameof(LifetimeTotalRuns));
-    }
-
-    private bool FilterConversations(object item)
-    {
-        if (item is not ChatConversation conv) return false;
-        if (string.IsNullOrWhiteSpace(_conversationSearchText)) return true;
-
-        string search = _conversationSearchText.Trim();
-        if (conv.Title != null && conv.Title.Contains(search, StringComparison.OrdinalIgnoreCase)) return true;
-        if (conv.Messages != null && conv.Messages.Any(m => m.Text != null && m.Text.Contains(search, StringComparison.OrdinalIgnoreCase))) return true;
-
-        return false;
-    }
-
     public void Dispose()
     {
         _speechService.SpeechRecognized -= OnSpeechRecognized;
+        Inspector.PropertyChanged -= OnInspectorPropertyChanged;
+        InferenceSettings.PropertyChanged -= OnInferenceSettingsPropertyChanged;
+        ConversationManager.PropertyChanged -= OnConversationManagerPropertyChanged;
+        ConversationManager.CurrentConversationChanged -= OnCurrentConversationChanged;
 
-        var cts = System.Threading.Interlocked.Exchange(ref _cts, null);
+        var cts = Interlocked.Exchange(ref _cts, null);
         if (cts != null)
         {
             try { cts.Cancel(); } catch { }

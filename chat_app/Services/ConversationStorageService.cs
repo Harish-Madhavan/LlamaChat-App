@@ -5,19 +5,21 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
-using System.Windows;
-using System.Windows.Media;
 
 namespace LlamaChatApp.Services;
 
 public class ConversationStorageService : IConversationStorageService
 {
     private readonly ILogger<ConversationStorageService> _logger;
+    private readonly IAppPaths _appPaths;
+    private readonly SemaphoreSlim _ioGate = new(1, 1);
 
-    public ConversationStorageService(ILogger<ConversationStorageService> logger)
+    public ConversationStorageService(ILogger<ConversationStorageService> logger, IAppPaths? appPaths = null)
     {
         _logger = logger;
+        _appPaths = appPaths ?? new AppPaths();
     }
 
     private class SavedConversation
@@ -38,8 +40,9 @@ public class ConversationStorageService : IConversationStorageService
 
     public async Task<List<ChatConversation>> LoadConversationsAsync(string? customPath = null)
     {
-        string path = customPath ?? AppConstants.CONVERSATIONS_FILE_PATH;
+        string path = customPath ?? _appPaths.ConversationsFilePath;
         var result = new List<ChatConversation>();
+        await _ioGate.WaitAsync().ConfigureAwait(false);
         try
         {
             if (File.Exists(path))
@@ -60,6 +63,10 @@ public class ConversationStorageService : IConversationStorageService
         {
             _logger.LogError(ex, "Failed to load conversations from {Path}", path);
             BackupCorruptFile(path);
+        }
+        finally
+        {
+            _ioGate.Release();
         }
 
         return result;
@@ -86,7 +93,8 @@ public class ConversationStorageService : IConversationStorageService
 
     public async Task SaveConversationsAsync(IEnumerable<ChatConversation> conversations, string? customPath = null)
     {
-        string path = customPath ?? AppConstants.CONVERSATIONS_FILE_PATH;
+        string path = customPath ?? _appPaths.ConversationsFilePath;
+        await _ioGate.WaitAsync().ConfigureAwait(false);
         try
         {
             var toSave = conversations.Select(c => MapToSavedConversation(c)).ToList();
@@ -98,6 +106,10 @@ public class ConversationStorageService : IConversationStorageService
         {
             _logger.LogError(ex, "Failed to save conversations to {Path}", path);
             throw;
+        }
+        finally
+        {
+            _ioGate.Release();
         }
     }
 
@@ -174,12 +186,15 @@ public class ConversationStorageService : IConversationStorageService
         await AtomicFileHelper.WriteAllTextAtomicAsync(filePath, sb.ToString()).ConfigureAwait(false);
     }
 
+    public string GetConversationCachePath(string conversationId) =>
+        _appPaths.GetConversationCachePath(conversationId);
+
     public void InvalidateConversationCache(string conversationId)
     {
         if (string.IsNullOrEmpty(conversationId)) return;
         try
         {
-            string cachePath = Path.Combine("Data", "Cache", $"{conversationId}.bin");
+            string cachePath = _appPaths.GetConversationCachePath(conversationId);
             if (File.Exists(cachePath)) File.Delete(cachePath);
         }
         catch (Exception ex)
@@ -192,7 +207,7 @@ public class ConversationStorageService : IConversationStorageService
     {
         try
         {
-            string cacheDir = Path.Combine("Data", "Cache");
+            string cacheDir = _appPaths.CacheDirectory;
             if (!Directory.Exists(cacheDir)) return;
 
             var files = Directory.GetFiles(cacheDir, "*.bin");
@@ -227,12 +242,51 @@ public class ConversationStorageService : IConversationStorageService
         }
     }
 
+    public async Task SaveDocumentOffloadAsync(string documentId, string text)
+    {
+        if (string.IsNullOrEmpty(documentId) || string.IsNullOrEmpty(text)) return;
+        try
+        {
+            string docPath = _appPaths.GetDocumentOffloadPath(documentId);
+            await AtomicFileHelper.WriteAllTextAtomicAsync(docPath, text).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to offload document text for {Id}", documentId);
+        }
+    }
+
+    public void CloneDocumentOffload(string sourceDocumentId, string targetDocumentId, string? fallbackText = null)
+    {
+        if (string.IsNullOrEmpty(targetDocumentId)) return;
+        try
+        {
+            string destPath = _appPaths.GetDocumentOffloadPath(targetDocumentId);
+            string? destDir = Path.GetDirectoryName(destPath);
+            if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
+
+            string sourcePath = _appPaths.GetDocumentOffloadPath(sourceDocumentId);
+            if (!string.IsNullOrEmpty(sourceDocumentId) && File.Exists(sourcePath))
+            {
+                File.Copy(sourcePath, destPath, overwrite: true);
+            }
+            else if (!string.IsNullOrEmpty(fallbackText))
+            {
+                File.WriteAllText(destPath, fallbackText);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to clone offloaded document {SourceId} -> {TargetId}", sourceDocumentId, targetDocumentId);
+        }
+    }
+
     public void DeleteDocumentOffload(string documentId)
     {
         if (string.IsNullOrEmpty(documentId)) return;
         try
         {
-            string filePath = Path.Combine("Data", "Documents", $"{documentId}.txt");
+            string filePath = _appPaths.GetDocumentOffloadPath(documentId);
             if (File.Exists(filePath)) File.Delete(filePath);
         }
         catch (Exception ex)
@@ -266,23 +320,11 @@ public class ConversationStorageService : IConversationStorageService
 
         foreach (var sm in sc.Messages)
         {
-            var alignment = sm.Author == AppConstants.ROLE_USER ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-            var authorBrush = sm.Author == AppConstants.ROLE_USER ? Brushes.DodgerBlue :
-                              sm.Author == AppConstants.ROLE_ASSISTANT ? Brushes.DarkGreen : Brushes.DarkSlateGray;
-            var bubbleBg = sm.Author == AppConstants.ROLE_USER
-                ? new SolidColorBrush(Color.FromRgb(AppConstants.Colors.USER_R, AppConstants.Colors.USER_G, AppConstants.Colors.USER_B))
-                : new SolidColorBrush(Color.FromRgb(AppConstants.Colors.ASSISTANT_R, AppConstants.Colors.ASSISTANT_G, AppConstants.Colors.ASSISTANT_B));
-            // Freezable brushes can then be safely shared across threads.
-            if (bubbleBg.CanFreeze) bubbleBg.Freeze();
-
             conv.Messages.Add(new ChatMessage
             {
                 Author = sm.Author,
                 Text = sm.Text,
-                Timestamp = sm.Timestamp == default ? DateTime.Now : sm.Timestamp,
-                Alignment = alignment,
-                AuthorBrush = authorBrush,
-                BubbleBackground = bubbleBg
+                Timestamp = sm.Timestamp == default ? DateTime.Now : sm.Timestamp
             });
         }
 

@@ -10,7 +10,10 @@ public interface IConversationStorageService
     Task ExportConversationJsonAsync(ChatConversation conversation, string filePath);
     Task<ChatConversation?> ImportConversationJsonAsync(string filePath);
     Task ExportConversationMarkdownAsync(ChatConversation conversation, string? modelName, string filePath);
+    string GetConversationCachePath(string conversationId);
     void InvalidateConversationCache(string conversationId);
     void PruneOldCacheFiles(int retentionDays = 7);
+    Task SaveDocumentOffloadAsync(string documentId, string text);
+    void CloneDocumentOffload(string sourceDocumentId, string targetDocumentId, string? fallbackText = null);
     void DeleteDocumentOffload(string documentId);
 }

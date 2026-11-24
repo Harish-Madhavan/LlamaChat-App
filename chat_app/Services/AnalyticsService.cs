@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace LlamaChatApp.Services;
@@ -11,9 +12,10 @@ namespace LlamaChatApp.Services;
 public class AnalyticsService : IAnalyticsService
 {
     private readonly ILogger<AnalyticsService> _logger;
+    private readonly IAppPaths _appPaths;
     private readonly object _sync = new();
+    private readonly SemaphoreSlim _ioGate = new(1, 1);
     private readonly List<GenerationMetricEntry> _analyticsLogs = new List<GenerationMetricEntry>();
-    private const string DefaultAnalyticsPath = "Data/analytics.json";
 
     public IReadOnlyList<GenerationMetricEntry> AnalyticsLogs
     {
@@ -30,14 +32,16 @@ public class AnalyticsService : IAnalyticsService
     public double LifetimeMaxTps { get { lock (_sync) { return _analyticsLogs.Count > 0 ? _analyticsLogs.Max(e => e.TokensPerSecond) : 0; } } }
     public int LifetimeTotalRuns { get { lock (_sync) { return _analyticsLogs.Count; } } }
 
-    public AnalyticsService(ILogger<AnalyticsService> logger)
+    public AnalyticsService(ILogger<AnalyticsService> logger, IAppPaths? appPaths = null)
     {
         _logger = logger;
+        _appPaths = appPaths ?? new AppPaths();
     }
 
     public async Task LoadAnalyticsAsync(string? customPath = null)
     {
-        string path = customPath ?? DefaultAnalyticsPath;
+        string path = customPath ?? _appPaths.AnalyticsFilePath;
+        await _ioGate.WaitAsync().ConfigureAwait(false);
         try
         {
             var dir = Path.GetDirectoryName(path);
@@ -62,21 +66,30 @@ public class AnalyticsService : IAnalyticsService
         {
             _logger.LogError(ex, "Failed to load analytics logs from {Path}", path);
         }
+        finally
+        {
+            _ioGate.Release();
+        }
     }
 
     public async Task SaveAnalyticsAsync(string? customPath = null)
     {
-        string path = customPath ?? DefaultAnalyticsPath;
-        List<GenerationMetricEntry> snapshot;
-        lock (_sync) { snapshot = _analyticsLogs.ToList(); }
+        string path = customPath ?? _appPaths.AnalyticsFilePath;
+        await _ioGate.WaitAsync().ConfigureAwait(false);
         try
         {
+            List<GenerationMetricEntry> snapshot;
+            lock (_sync) { snapshot = _analyticsLogs.ToList(); }
             var json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
             await AtomicFileHelper.WriteAllTextAtomicAsync(path, json).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to save analytics logs to {Path}", path);
+        }
+        finally
+        {
+            _ioGate.Release();
         }
     }
 
@@ -97,7 +110,7 @@ public class AnalyticsService : IAnalyticsService
 
     public void ClearLogs(string? customPath = null)
     {
-        string path = customPath ?? DefaultAnalyticsPath;
+        string path = customPath ?? _appPaths.AnalyticsFilePath;
         lock (_sync) { _analyticsLogs.Clear(); }
         try
         {
