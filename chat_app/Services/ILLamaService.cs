@@ -26,7 +26,6 @@ public interface ILLamaService : IDisposable
     void InitializeSession(string systemPrompt);
     void RestoreSession(string systemPrompt, IEnumerable<(string Author, string Text)> history);
 
-    IAsyncEnumerable<string> GenerateResponseAsync(string prompt, InferenceParams inferenceParams, CancellationToken cancellationToken);
     IAsyncEnumerable<(string Text, GenerationMetrics Metrics)> GenerateResponseWithMetricsAsync(string prompt, InferenceParams inferenceParams, CancellationToken cancellationToken);
 
     int CountTokens(string text);

@@ -1,6 +1,5 @@
 // MainWindow.xaml.cs
 using LlamaChatApp.ViewModels;
-using Microsoft.Win32;
 using System;
 using System.Collections.Specialized;
 using System.ComponentModel;

@@ -160,14 +160,6 @@ public class LlamaService : ILLamaService
         }
     }
 
-    public async IAsyncEnumerable<string> GenerateResponseAsync(string prompt, InferenceParams inferenceParams, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        await foreach (var (text, _) in GenerateResponseWithMetricsAsync(prompt, inferenceParams, cancellationToken))
-        {
-            yield return text;
-        }
-    }
-
     public async IAsyncEnumerable<(string Text, GenerationMetrics Metrics)> GenerateResponseWithMetricsAsync(string prompt, InferenceParams inferenceParams, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ChatSession? sessionSnapshot;

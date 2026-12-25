@@ -9,7 +9,7 @@ public class AppSettings
     public int GpuLayerCount { get; set; } = AppConstants.DEFAULT_GPU_LAYERS;
     public int ContextSize { get; set; } = AppConstants.DEFAULT_CONTEXT_SIZE;
     public string SystemPrompt { get; set; } = AppConstants.DEFAULT_SYSTEM_PROMPT;
-    public double RepeatPenalty { get; set; } = 1.1;
+    public double RepeatPenalty { get; set; } = AppConstants.DEFAULT_REPEAT_PENALTY;
     public double PresencePenalty { get; set; } = 0.0;
     public double FrequencyPenalty { get; set; } = 0.0;
     public int TopK { get; set; } = 40;
@@ -33,7 +33,7 @@ public class AppSettings
         MaxTokens = ClampInt(1, MaxTokens, AppConstants.DEFAULT_MAX_TOKENS);
         GpuLayerCount = ClampInt(0, GpuLayerCount, AppConstants.DEFAULT_GPU_LAYERS);
         ContextSize = ClampInt(128, ContextSize, AppConstants.DEFAULT_CONTEXT_SIZE);
-        RepeatPenalty = ClampDouble(RepeatPenalty, 1.0, 2.0, 1.1);
+        RepeatPenalty = ClampDouble(RepeatPenalty, 1.0, 2.0, AppConstants.DEFAULT_REPEAT_PENALTY);
         PresencePenalty = ClampDouble(PresencePenalty, -2.0, 2.0, 0.0);
         FrequencyPenalty = ClampDouble(FrequencyPenalty, -2.0, 2.0, 0.0);
         TopK = ClampInt(1, TopK, 40);

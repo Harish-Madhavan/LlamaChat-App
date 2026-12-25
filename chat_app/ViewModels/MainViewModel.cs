@@ -197,6 +197,21 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // Layout toggle state (clean default workspace)
+    private bool _isSidebarOpen = true;
+    public bool IsSidebarOpen
+    {
+        get => _isSidebarOpen;
+        set { _isSidebarOpen = value; OnPropertyChanged(); }
+    }
+
+    private bool _isSystemPromptExpanded;
+    public bool IsSystemPromptExpanded
+    {
+        get => _isSystemPromptExpanded;
+        set { _isSystemPromptExpanded = value; OnPropertyChanged(); }
+    }
+
     // Delegated Inspector properties
     public bool ShowInspector { get => Inspector.ShowInspector; set => Inspector.ShowInspector = value; }
     public ObservableCollection<RagSnippet> RetrievedSnippets => Inspector.RetrievedSnippets;
@@ -260,12 +275,14 @@ public class MainViewModel : ViewModelBase, IDisposable
     public ICommand MessageEditedCommand { get; }
     public ICommand DeleteMessageCommand { get; }
     public ICommand CopyMessageCommand { get; }
-    public ICommand CopyCodeCommand { get; }
     public ICommand AttachPdfCommand { get; }
     public ICommand DeleteDocumentCommand { get; }
     public ICommand UnloadModelCommand { get; }
     public ICommand ReloadModelCommand { get; }
     public ICommand ToggleInspectorCommand => Inspector.ToggleInspectorCommand;
+    public ICommand ToggleSidebarCommand { get; }
+    public ICommand ToggleSystemPromptCommand { get; }
+    public ICommand OpenSettingsCommand { get; }
     public ICommand ForkChatCommand { get; }
     public ICommand PurgeCacheCommand { get; }
     public ICommand SpeakMessageCommand { get; }
@@ -390,19 +407,6 @@ public class MainViewModel : ViewModelBase, IDisposable
             }
         });
 
-        CopyCodeCommand = new RelayCommand(obj =>
-        {
-            if (obj is string code && !string.IsNullOrEmpty(code))
-            {
-                try
-                {
-                    Clipboard.SetText(code);
-                    StatusMessage = "Code copied to clipboard";
-                }
-                catch { }
-            }
-        });
-
         AttachPdfCommand = new AsyncRelayCommand(async _ => await ExecuteAttachDocumentAsync(), _ => IsIdle);
 
         DeleteDocumentCommand = new RelayCommand(obj =>
@@ -432,6 +436,21 @@ public class MainViewModel : ViewModelBase, IDisposable
         }, _ => IsIdle && IsDictationAvailable);
 
         ResetSettingsCommand = new RelayCommand(_ => InferenceSettings.ResetToDefaults());
+
+        ToggleSidebarCommand = new RelayCommand(_ => IsSidebarOpen = !IsSidebarOpen);
+        ToggleSystemPromptCommand = new RelayCommand(_ => IsSystemPromptExpanded = !IsSystemPromptExpanded);
+        OpenSettingsCommand = new RelayCommand(_ =>
+        {
+            if (ShowInspector && SelectedInspectorTab == "Settings")
+            {
+                ShowInspector = false;
+            }
+            else
+            {
+                SelectedInspectorTab = "Settings";
+                ShowInspector = true;
+            }
+        });
 
         SubscribeAsyncCommandErrors();
 
