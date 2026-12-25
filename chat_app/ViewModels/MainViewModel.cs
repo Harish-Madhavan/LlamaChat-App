@@ -1,6 +1,7 @@
 using LLama.Common;
 using LlamaChatApp.Commands;
 using LlamaChatApp.Services;
+using LlamaChatApp.Services.Agent;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -26,6 +27,7 @@ public class MainViewModel : ViewModelBase, IDisposable
     private readonly IAnalyticsService _analyticsService;
     private readonly ISpeechService _speechService;
     private readonly IThemeService _themeService;
+    private readonly IAgentToolExecutor _agentToolExecutor;
     #endregion
 
     #region Child ViewModels
@@ -212,6 +214,54 @@ public class MainViewModel : ViewModelBase, IDisposable
         set { _isSystemPromptExpanded = value; OnPropertyChanged(); }
     }
 
+    // Agentic coding mode state
+    private bool _isAgentModeEnabled;
+    public bool IsAgentModeEnabled
+    {
+        get => _isAgentModeEnabled;
+        set
+        {
+            if (SetProperty(ref _isAgentModeEnabled, value))
+            {
+                if (IsModelLoaded && CurrentConversation != null)
+                {
+                    InvalidateCurrentCache();
+                    _ = RestoreContextFromConversationAsync(CurrentConversation);
+                }
+            }
+        }
+    }
+
+    private string? _agentWorkspacePath;
+    public string? AgentWorkspacePath
+    {
+        get => _agentWorkspacePath;
+        set
+        {
+            if (SetProperty(ref _agentWorkspacePath, value))
+            {
+                OnPropertyChanged(nameof(AgentWorkspaceName));
+                if (IsAgentModeEnabled && IsModelLoaded && CurrentConversation != null)
+                {
+                    InvalidateCurrentCache();
+                    _ = RestoreContextFromConversationAsync(CurrentConversation);
+                }
+            }
+        }
+    }
+
+    public string AgentWorkspaceName =>
+        string.IsNullOrWhiteSpace(_agentWorkspacePath)
+            ? "Select folder..."
+            : Path.GetFileName(_agentWorkspacePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
+    private bool _autoApproveAgentEdits;
+    public bool AutoApproveAgentEdits
+    {
+        get => _autoApproveAgentEdits;
+        set => SetProperty(ref _autoApproveAgentEdits, value);
+    }
+
     // Delegated Inspector properties
     public bool ShowInspector { get => Inspector.ShowInspector; set => Inspector.ShowInspector = value; }
     public ObservableCollection<RagSnippet> RetrievedSnippets => Inspector.RetrievedSnippets;
@@ -283,6 +333,8 @@ public class MainViewModel : ViewModelBase, IDisposable
     public ICommand ToggleSidebarCommand { get; }
     public ICommand ToggleSystemPromptCommand { get; }
     public ICommand OpenSettingsCommand { get; }
+    public ICommand ToggleAgentModeCommand { get; }
+    public ICommand SelectWorkspaceFolderCommand { get; }
     public ICommand ForkChatCommand { get; }
     public ICommand PurgeCacheCommand { get; }
     public ICommand SpeakMessageCommand { get; }
@@ -306,7 +358,8 @@ public class MainViewModel : ViewModelBase, IDisposable
         IConversationStorageService storageService,
         IAnalyticsService analyticsService,
         ISpeechService speechService,
-        IThemeService themeService)
+        IThemeService themeService,
+        IAgentToolExecutor? agentToolExecutor = null)
     {
         _llamaService = llamaService;
         _pdfService = pdfService;
@@ -317,6 +370,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         _analyticsService = analyticsService;
         _speechService = speechService;
         _themeService = themeService;
+        _agentToolExecutor = agentToolExecutor ?? new AgentToolExecutor();
 
         Inspector = new InspectorViewModel(_analyticsService, s => StatusMessage = s);
         Inspector.PropertyChanged += OnInspectorPropertyChanged;
@@ -439,6 +493,16 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         ToggleSidebarCommand = new RelayCommand(_ => IsSidebarOpen = !IsSidebarOpen);
         ToggleSystemPromptCommand = new RelayCommand(_ => IsSystemPromptExpanded = !IsSystemPromptExpanded);
+        ToggleAgentModeCommand = new RelayCommand(_ => IsAgentModeEnabled = !IsAgentModeEnabled);
+        SelectWorkspaceFolderCommand = new RelayCommand(_ =>
+        {
+            var folder = _dialogService.ShowSelectFolderDialog("Select Workspace Folder for Agent Mode");
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                AgentWorkspacePath = folder;
+                StatusMessage = $"Agent workspace: {AgentWorkspaceName}";
+            }
+        });
         OpenSettingsCommand = new RelayCommand(_ =>
         {
             if (ShowInspector && SelectedInspectorTab == "Settings")
@@ -534,6 +598,16 @@ public class MainViewModel : ViewModelBase, IDisposable
     public void ApplyInferenceProfile(string profileName) =>
         InferenceSettings.ApplyInferenceProfile(profileName);
 
+    private string GetEffectiveSystemPrompt()
+    {
+        string basePrompt = SystemPrompt ?? string.Empty;
+        if (IsAgentModeEnabled && !string.IsNullOrWhiteSpace(AgentWorkspacePath))
+        {
+            return AgentPromptHelper.BuildAgentSystemPrompt(basePrompt, AgentWorkspacePath);
+        }
+        return basePrompt;
+    }
+
     private async Task PurgeCurrentCacheAsync()
     {
         if (CurrentConversation == null || !_llamaService.IsModelLoaded) return;
@@ -541,7 +615,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         InvalidateCurrentCache();
         try
         {
-            string systemPrompt = SystemPrompt;
+            string systemPrompt = GetEffectiveSystemPrompt();
             await Task.Run(() => _llamaService.InitializeSession(systemPrompt));
             UpdateContextUsage();
             StatusMessage = "Session KV cache purged successfully.";
@@ -685,7 +759,7 @@ public class MainViewModel : ViewModelBase, IDisposable
 
             InferenceSettings.Settings.LastModelPath = modelPath;
             ModelName = _llamaService.ModelName;
-            _llamaService.InitializeSession(SystemPrompt);
+            _llamaService.InitializeSession(GetEffectiveSystemPrompt());
 
             IsModelLoaded = true;
             StatusMessage = $"Model ready: {ModelName}";
@@ -817,7 +891,7 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         try
         {
-            _llamaService.InitializeSession(SystemPrompt);
+            _llamaService.InitializeSession(GetEffectiveSystemPrompt());
             ScheduleConversationSave();
             StatusMessage = "Chat cleared";
             UpdateContextUsage();
@@ -874,7 +948,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         try
         {
             string cachePath = _storageService.GetConversationCachePath(conversation.Id);
-            string systemPrompt = SystemPrompt;
+            string systemPrompt = GetEffectiveSystemPrompt();
             int maxTokens = MaxTokens;
             int fallbackContextSize = ContextSize;
 
@@ -1082,105 +1156,223 @@ public class MainViewModel : ViewModelBase, IDisposable
         var generationCts = _cts;
         TPS = 0;
 
+        bool agentLoopActive = IsAgentModeEnabled && !string.IsNullOrWhiteSpace(AgentWorkspacePath);
+        if (IsAgentModeEnabled && string.IsNullOrWhiteSpace(AgentWorkspacePath))
+        {
+            ChatMessages.Add(new ChatMessage
+            {
+                Author = AppConstants.ROLE_SYSTEM,
+                Text = "Agent Mode is ON, but no workspace folder is selected. Click **Select folder...** above the composer to enable file tools."
+            });
+        }
+        string workspaceSnapshot = AgentWorkspacePath ?? string.Empty;
+        int maxSteps = agentLoopActive ? AgentPromptHelper.DefaultMaxSteps : 1;
+        string stepPrompt = prompt;
+        string? lastCallSignature = null;
+        int repeatCallCount = 0;
+        var currentAssistantMessage = assistantMessage;
+
         try
         {
-            await Task.Run(async () =>
+            for (int step = 0; step < maxSteps; step++)
             {
-                bool isFirstChunk = true;
-                var pipeline = new LLama.Sampling.DefaultSamplingPipeline
+                string stepOutput = string.Empty;
+                await Task.Run(async () =>
                 {
-                    Temperature = (float)Temperature,
-                    TopP = (float)TopP,
-                    TopK = TopK,
-                    RepeatPenalty = (float)RepeatPenalty,
-                    PresencePenalty = (float)PresencePenalty,
-                    FrequencyPenalty = (float)FrequencyPenalty,
-                    Seed = Seed >= 0 ? (uint)Seed : 0xFFFFFFFF
-                };
-
-                var inferenceParams = new LLama.Common.InferenceParams
-                {
-                    MaxTokens = MaxTokens,
-                    AntiPrompts = ChatTemplateHelper.GetAntiPrompts(_llamaService.ModelPath).ToList(),
-                    SamplingPipeline = pipeline
-                };
-
-                var tokenBuffer = new System.Text.StringBuilder();
-                var lastFlushTime = DateTime.UtcNow;
-                GenerationMetrics latestMetrics = default;
-
-                await foreach (var (text, metrics) in _llamaService.GenerateResponseWithMetricsAsync(prompt, inferenceParams, generationCts.Token))
-                {
-                    tokenBuffer.Append(text);
-                    latestMetrics = metrics;
-
-                    var now = DateTime.UtcNow;
-                    if ((now - lastFlushTime).TotalMilliseconds >= 40 || text.Contains('\n'))
+                    bool isFirstChunk = true;
+                    var outputBuilder = new System.Text.StringBuilder();
+                    var pipeline = new LLama.Sampling.DefaultSamplingPipeline
                     {
-                        string chunk = tokenBuffer.ToString();
-                        tokenBuffer.Clear();
-                        lastFlushTime = now;
+                        Temperature = (float)Temperature,
+                        TopP = (float)TopP,
+                        TopK = TopK,
+                        RepeatPenalty = (float)RepeatPenalty,
+                        PresencePenalty = (float)PresencePenalty,
+                        FrequencyPenalty = (float)FrequencyPenalty,
+                        Seed = Seed >= 0 ? (uint)Seed : 0xFFFFFFFF
+                    };
+
+                    var inferenceParams = new LLama.Common.InferenceParams
+                    {
+                        MaxTokens = MaxTokens,
+                        AntiPrompts = ChatTemplateHelper.GetAntiPrompts(_llamaService.ModelPath).ToList(),
+                        SamplingPipeline = pipeline
+                    };
+
+                    var tokenBuffer = new System.Text.StringBuilder();
+                    var lastFlushTime = DateTime.UtcNow;
+                    GenerationMetrics latestMetrics = default;
+
+                    await foreach (var (text, metrics) in _llamaService.GenerateResponseWithMetricsAsync(stepPrompt, inferenceParams, generationCts.Token))
+                    {
+                        outputBuilder.Append(text);
+                        tokenBuffer.Append(text);
+                        latestMetrics = metrics;
+
+                        var now = DateTime.UtcNow;
+                        if ((now - lastFlushTime).TotalMilliseconds >= 40 || text.Contains('\n'))
+                        {
+                            string chunk = tokenBuffer.ToString();
+                            tokenBuffer.Clear();
+                            lastFlushTime = now;
+                            bool replacePlaceholder = isFirstChunk;
+                            isFirstChunk = false;
+
+                            UiThreadHelper.Post(() =>
+                            {
+                                currentAssistantMessage.Text = replacePlaceholder ? chunk : currentAssistantMessage.Text + chunk;
+                                currentAssistantMessage.Metrics = latestMetrics;
+                                TPS = latestMetrics.TokensPerSecond;
+                            });
+                        }
+                    }
+
+                    if (tokenBuffer.Length > 0 || isFirstChunk)
+                    {
+                        string remaining = tokenBuffer.ToString();
                         bool replacePlaceholder = isFirstChunk;
                         isFirstChunk = false;
-
-                        UiThreadHelper.Post(() =>
+                        UiThreadHelper.Run(() =>
                         {
-                            assistantMessage.Text = replacePlaceholder ? chunk : assistantMessage.Text + chunk;
-                            assistantMessage.Metrics = latestMetrics;
+                            currentAssistantMessage.Text = replacePlaceholder ? remaining : currentAssistantMessage.Text + remaining;
+                            currentAssistantMessage.Metrics = latestMetrics;
                             TPS = latestMetrics.TokensPerSecond;
                         });
                     }
+
+                    stepOutput = outputBuilder.ToString();
+
+                    try
+                    {
+                        string cachePath = _storageService.GetConversationCachePath(currentConv.Id);
+                        if (!string.IsNullOrEmpty(cachePath))
+                        {
+                            _llamaService.SaveState(cachePath);
+                            _storageService.SaveCacheManifest(currentConv.Id, _llamaService.ModelPath, _llamaService.ContextSize, GetEffectiveSystemPrompt());
+                        }
+
+                        UiThreadHelper.Run(() =>
+                        {
+                            currentConv.LastUsedModelPath = _llamaService.ModelPath;
+                            UpdateContextUsage();
+                            _analyticsService.LogGenerationMetric(_llamaService.ModelName, currentAssistantMessage.Metrics.TokenCount, currentAssistantMessage.Metrics.ElapsedTime.TotalSeconds, currentAssistantMessage.Metrics.TokensPerSecond);
+                            Inspector.NotifyAnalyticsProperties();
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Failed to save KV cache: {ex}");
+                    }
+                });
+
+                if (!agentLoopActive || generationCts.IsCancellationRequested)
+                {
+                    break;
                 }
 
-                if (tokenBuffer.Length > 0 || isFirstChunk)
+                var parsed = AgentToolCallParser.Parse(stepOutput);
+                if (!parsed.HasCalls && !parsed.HasErrors)
                 {
-                    string remaining = tokenBuffer.ToString();
-                    bool replacePlaceholder = isFirstChunk;
-                    isFirstChunk = false;
-                    UiThreadHelper.Run(() =>
-                    {
-                        assistantMessage.Text = replacePlaceholder ? remaining : assistantMessage.Text + remaining;
-                        assistantMessage.Metrics = latestMetrics;
-                        TPS = latestMetrics.TokensPerSecond;
-                    });
+                    break;
                 }
 
-                try
+                var results = new List<AgentToolResult>();
+                foreach (var err in parsed.Errors)
                 {
-                    string cachePath = _storageService.GetConversationCachePath(currentConv.Id);
-                    if (!string.IsNullOrEmpty(cachePath))
+                    results.Add(new AgentToolResult("parser", false, err));
+                }
+
+                bool shouldStopAfterRepeat = false;
+                foreach (var call in parsed.Calls)
+                {
+                    string signature = $"{call.ToolName}:{call.Arguments.GetRawText()}";
+                    if (string.Equals(signature, lastCallSignature, StringComparison.Ordinal))
                     {
-                        _llamaService.SaveState(cachePath);
-                        _storageService.SaveCacheManifest(currentConv.Id, _llamaService.ModelPath, _llamaService.ContextSize, SystemPrompt ?? string.Empty);
+                        repeatCallCount++;
+                    }
+                    else
+                    {
+                        lastCallSignature = signature;
+                        repeatCallCount = 1;
                     }
 
-                    UiThreadHelper.Run(() =>
+                    if (repeatCallCount >= 3)
                     {
-                        currentConv.LastUsedModelPath = _llamaService.ModelPath;
-                        UpdateContextUsage();
-                        _analyticsService.LogGenerationMetric(_llamaService.ModelName, assistantMessage.Metrics.TokenCount, assistantMessage.Metrics.ElapsedTime.TotalSeconds, assistantMessage.Metrics.TokensPerSecond);
-                        Inspector.NotifyAnalyticsProperties();
+                        ChatMessages.Add(new ChatMessage
+                        {
+                            Author = AppConstants.ROLE_SYSTEM,
+                            Text = $"Agent stopped: repeated **{call.ToolName}** with identical arguments 3 times."
+                        });
+                        shouldStopAfterRepeat = true;
+                        break;
+                    }
+
+                    StatusMessage = $"Agent running {call.ToolName}...";
+                    var result = await _agentToolExecutor.ExecuteAsync(
+                        call,
+                        workspaceSnapshot,
+                        AutoApproveAgentEdits,
+                        _dialogService.ShowConfirmationDialog,
+                        generationCts.Token);
+
+                    if (repeatCallCount == 2)
+                    {
+                        result = result with
+                        {
+                            Output = result.Output + "\n\n[Hint: You just ran this exact call with the same arguments. Use this result to move to the next step or give your final answer.]"
+                        };
+                    }
+                    results.Add(result);
+
+                    string statusIcon = result.Success ? "✓" : "✕";
+                    string firstLine = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? string.Empty;
+                    if (firstLine.Length > 120) firstLine = firstLine[..120] + "...";
+                    string detail = string.IsNullOrEmpty(firstLine) ? string.Empty : $" — {firstLine}";
+                    ChatMessages.Add(new ChatMessage
+                    {
+                        Author = AppConstants.ROLE_SYSTEM,
+                        Text = $"Agent tool {statusIcon} **{call.ToolName}**{detail}"
                     });
                 }
-                catch (Exception ex)
+
+                if (shouldStopAfterRepeat)
                 {
-                    System.Diagnostics.Debug.WriteLine($"Failed to save KV cache: {ex}");
+                    break;
                 }
-            });
+
+                if (step + 1 >= maxSteps)
+                {
+                    ChatMessages.Add(new ChatMessage
+                    {
+                        Author = AppConstants.ROLE_SYSTEM,
+                        Text = $"Agent reached max steps ({maxSteps})."
+                    });
+                    break;
+                }
+
+                stepPrompt = AgentPromptHelper.FormatResultsForNextTurn(results);
+                currentAssistantMessage = new ChatMessage
+                {
+                    Author = AppConstants.ROLE_ASSISTANT,
+                    Text = "▍"
+                };
+                ChatMessages.Add(currentAssistantMessage);
+                StatusMessage = $"Agent step {step + 2} of {maxSteps}...";
+            }
             StatusMessage = "Ready";
         }
         catch (OperationCanceledException)
         {
-            assistantMessage.Text = assistantMessage.Text == "▍"
+            currentAssistantMessage.Text = currentAssistantMessage.Text == "▍"
                 ? AppConstants.MESSAGE_GENERATION_STOPPED.TrimStart()
-                : assistantMessage.Text + AppConstants.MESSAGE_GENERATION_STOPPED;
+                : currentAssistantMessage.Text + AppConstants.MESSAGE_GENERATION_STOPPED;
             StatusMessage = "Generation stopped";
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Inference error: {ex}");
             _dialogService.ShowErrorDialog($"An error occurred: {ex.Message}");
-            assistantMessage.Text += string.Format(AppConstants.MESSAGE_GENERATION_ERROR, ex.Message);
+            currentAssistantMessage.Text += string.Format(AppConstants.MESSAGE_GENERATION_ERROR, ex.Message);
             StatusMessage = "Generation error";
         }
         finally

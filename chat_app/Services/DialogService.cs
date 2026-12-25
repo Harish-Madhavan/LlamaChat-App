@@ -25,6 +25,25 @@ public class DialogService : IDialogService
         return saveFileDialog.ShowDialog() == true ? saveFileDialog.FileName : null;
     }
 
+    public string? ShowSelectFolderDialog(string title)
+    {
+        var folderDialog = new OpenFolderDialog
+        {
+            Title = title
+        };
+        return folderDialog.ShowDialog() == true ? folderDialog.FolderName : null;
+    }
+
+    public bool ShowConfirmationDialog(string message, string title = "Confirm")
+    {
+        bool approved = false;
+        UiThreadHelper.Run(() =>
+        {
+            approved = MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        });
+        return approved;
+    }
+
     public void ShowErrorDialog(string message, string title = "Error")
     {
         MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Error);

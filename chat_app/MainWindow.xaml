@@ -483,6 +483,27 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
+                <!-- Agent Mode Workspace Bar (only visible when Agent Mode is enabled) -->
+                <Border Background="{DynamicResource SettingsBackgroundBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="10" Padding="10,6" Margin="2,0,2,6"
+                        Visibility="{Binding IsAgentModeEnabled, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <DockPanel LastChildFill="False">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="AGENT WORKSPACE" FontSize="9.5" FontWeight="Bold"
+                                       Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <Button Content="{Binding AgentWorkspaceName}" Style="{StaticResource GhostButtonStyle}"
+                                    Padding="8,3" FontSize="11.5" Command="{Binding SelectWorkspaceFolderCommand}"
+                                    ToolTip="{Binding AgentWorkspacePath}" />
+                        </StackPanel>
+                        <CheckBox DockPanel.Dock="Right" Content="Auto-approve edits"
+                                  IsChecked="{Binding AutoApproveAgentEdits, Mode=TwoWay}"
+                                  Foreground="{DynamicResource SecondaryTextBrush}"
+                                  FontSize="11" VerticalAlignment="Center"
+                                  ToolTip="When unchecked, file writes and edits prompt for confirmation." />
+                    </DockPanel>
+                </Border>
+
                 <!-- Rounded Composer Card -->
                 <Border Background="{DynamicResource SettingsBackgroundBrush}"
                         BorderBrush="{DynamicResource ControlBorderBrush}"
@@ -512,6 +533,21 @@
                                 <ComboBox Width="155" Height="28" Margin="6,0,0,0" FontSize="11.5"
                                           ItemsSource="{Binding TemplateNames}" SelectedItem="{Binding SelectedTemplate, Mode=TwoWay}"
                                           IsEnabled="{Binding IsIdle}" ToolTip="Insert a prompt template" />
+                                <Button Content="Agent" Margin="6,0,0,0" Padding="10,5" FontSize="11.5" FontWeight="SemiBold"
+                                        Command="{Binding ToggleAgentModeCommand}"
+                                        ToolTip="Toggle local agentic coding mode (list/read/search/write/edit workspace files)"
+                                        AutomationProperties.Name="Toggle agent mode">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource GhostButtonStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAgentModeEnabled}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
                             </StackPanel>
 
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

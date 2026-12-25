@@ -1,4 +1,5 @@
 using LlamaChatApp.Services;
+using LlamaChatApp.Services.Agent;
 using LlamaChatApp.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -16,13 +17,28 @@ public partial class App : Application
         ConfigureServices(services);
         _serviceProvider = services.BuildServiceProvider();
 
-        // Last-resort hook: an unhandled UI-thread exception (e.g. from a sync
-        // RelayCommand or binding) shows a dialog instead of silently killing
-        // the process and abandoning in-memory chat state.
+        // Last-resort hook: an unhandled UI-thread exception shows a dialog instead
+        // of killing the process, while guarding against re-entrant / repeated dialog loops.
+        bool isShowingErrorDialog = false;
+        string? lastErrorMessage = null;
+        DateTime lastErrorUtc = DateTime.MinValue;
         DispatcherUnhandledException += (_, e) =>
         {
             System.Diagnostics.Debug.WriteLine($"Unhandled UI exception: {e.Exception}");
             e.Handled = true;
+
+            var now = DateTime.UtcNow;
+            bool isDuplicateBurst =
+                string.Equals(lastErrorMessage, e.Exception.Message, StringComparison.Ordinal) &&
+                (now - lastErrorUtc).TotalSeconds < 5;
+            if (isShowingErrorDialog || isDuplicateBurst)
+            {
+                return;
+            }
+
+            isShowingErrorDialog = true;
+            lastErrorMessage = e.Exception.Message;
+            lastErrorUtc = now;
             try
             {
                 MessageBox.Show(
@@ -32,6 +48,10 @@ public partial class App : Application
                     MessageBoxImage.Error);
             }
             catch { }
+            finally
+            {
+                isShowingErrorDialog = false;
+            }
         };
     }
 
@@ -48,6 +68,7 @@ public partial class App : Application
         services.AddSingleton<IAnalyticsService, AnalyticsService>();
         services.AddSingleton<ISpeechService, SpeechService>();
         services.AddSingleton<IThemeService, ThemeService>();
+        services.AddSingleton<IAgentToolExecutor, AgentToolExecutor>();
         
         // ViewModels
         services.AddSingleton<MainViewModel>();

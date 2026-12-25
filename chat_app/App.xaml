@@ -20,19 +20,33 @@
                 <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
             </Style>
 
-            <!-- Markdown Heading Style -->
-            <Style x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type md:Styles}, ResourceId=HeadingStyleKey}" TargetType="Paragraph">
+            <!-- Markdown Heading Styles -->
+            <Style x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type md:Styles}, ResourceId=Heading1StyleKey}" TargetType="Paragraph">
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Margin" Value="0,12,0,6" />
+                <Setter Property="FontSize" Value="18" />
+                <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+            </Style>
+            <Style x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type md:Styles}, ResourceId=Heading2StyleKey}" TargetType="Paragraph">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Margin" Value="0,10,0,6" />
                 <Setter Property="FontSize" Value="16" />
                 <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
             </Style>
+            <Style x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type md:Styles}, ResourceId=Heading3StyleKey}" TargetType="Paragraph">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Margin" Value="0,8,0,4" />
+                <Setter Property="FontSize" Value="14.5" />
+                <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+            </Style>
 
-            <!-- Markdown Code Block Style -->
-            <Style x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type md:Styles}, ResourceId=CodeBlockStyleKey}" TargetType="Section">
+            <!-- Markdown Code Block Style (Markdig.Wpf 0.5.0.1 renders code blocks as Paragraph, not Section) -->
+            <Style x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type md:Styles}, ResourceId=CodeBlockStyleKey}" TargetType="Paragraph">
                 <Setter Property="Background" Value="{DynamicResource CodeBlockBackgroundBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="10,8" />
                 <Setter Property="FontFamily" Value="Consolas, monospace" />
                 <Setter Property="Margin" Value="0,4,0,8" />
             </Style>
