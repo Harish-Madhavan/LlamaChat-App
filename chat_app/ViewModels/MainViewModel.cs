@@ -323,6 +323,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         ConversationManager.CurrentConversationChanged += OnCurrentConversationChanged;
 
         _speechService.SpeechRecognized += OnSpeechRecognized;
+        _speechService.DictationStateChanged += OnDictationStateChanged;
 
         LoadSettingsCommand = new AsyncRelayCommand(async _ => await LoadAppSettingsAsync());
         SaveSettingsCommand = new AsyncRelayCommand(async _ => await SaveAppSettingsAsync());
@@ -1067,34 +1068,52 @@ public class MainViewModel : ViewModelBase, IDisposable
         LoadingState = AppLoadingState.Generating;
         StatusMessage = "Retrieving context and generating...";
 
+        int limit = _llamaService.IsModelLoaded ? _llamaService.ContextSize : ContextSize;
+        int currentUsedTokens = _llamaService.IsModelLoaded
+            ? _llamaService.CountTokens(SystemPrompt)
+            : (SystemPrompt?.Length ?? 0) / 4;
+        int ragCharBudget = RagService.CalculateContextCharBudget(limit, MaxTokens, currentUsedTokens);
+
         var (contextText, snippets) = await _ragService.RetrieveRelevantContextAsync(
             prompt,
             currentConv.AttachedDocuments,
             RagChunkSize,
-            RagOverlap);
+            RagOverlap,
+            ragCharBudget);
 
         Inspector.UpdateSnippets(snippets);
 
         if (!string.IsNullOrEmpty(contextText))
         {
-            for (int i = ChatMessages.Count - 1; i >= 0; i--)
+            string expectedSystemText = $"[System Context from Documents]\n{contextText}";
+            var existingContextMsgs = ChatMessages
+                .Where(m => m.Author == AppConstants.ROLE_SYSTEM &&
+                            m.Text.StartsWith("[System Context", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            bool contextChanged = existingContextMsgs.Count != 1 ||
+                                  !string.Equals(existingContextMsgs[0].Text, expectedSystemText, StringComparison.Ordinal);
+
+            if (contextChanged)
             {
-                var existing = ChatMessages[i];
-                if (existing.Author == AppConstants.ROLE_SYSTEM &&
-                    existing.Text.StartsWith("[System Context", StringComparison.OrdinalIgnoreCase))
+                foreach (var existing in existingContextMsgs)
                 {
-                    ChatMessages.RemoveAt(i);
+                    ChatMessages.Remove(existing);
                 }
+
+                ChatMessages.Add(new ChatMessage
+                {
+                    Author = AppConstants.ROLE_SYSTEM,
+                    Text = expectedSystemText
+                });
+
+                InvalidateCurrentCache();
+                await RestoreContextFromConversationAsync(currentConv);
             }
-
-            ChatMessages.Add(new ChatMessage
+            else if (forceRestoreContext)
             {
-                Author = AppConstants.ROLE_SYSTEM,
-                Text = $"[System Context from Documents]\n{contextText}"
-            });
-
-            InvalidateCurrentCache();
-            await RestoreContextFromConversationAsync(currentConv);
+                await RestoreContextFromConversationAsync(currentConv);
+            }
         }
         else if (forceRestoreContext)
         {
@@ -1139,7 +1158,7 @@ public class MainViewModel : ViewModelBase, IDisposable
                 var inferenceParams = new LLama.Common.InferenceParams
                 {
                     MaxTokens = MaxTokens,
-                    AntiPrompts = AppConstants.ANTI_PROMPTS.ToList(),
+                    AntiPrompts = ChatTemplateHelper.GetAntiPrompts(_llamaService.ModelPath).ToList(),
                     SamplingPipeline = pipeline
                 };
 
@@ -1203,7 +1222,7 @@ public class MainViewModel : ViewModelBase, IDisposable
                     if (!string.IsNullOrEmpty(cachePath))
                     {
                         _llamaService.SaveState(cachePath);
-                        _storageService.SaveCacheManifest(currentConv.Id, _llamaService.ModelPath, _llamaService.ContextSize, SystemPrompt);
+                        _storageService.SaveCacheManifest(currentConv.Id, _llamaService.ModelPath, _llamaService.ContextSize, SystemPrompt ?? string.Empty);
                     }
 
                     Application.Current?.Dispatcher?.Invoke(() =>
@@ -1341,6 +1360,15 @@ public class MainViewModel : ViewModelBase, IDisposable
         catch (InvalidOperationException) { }
     }
 
+    private void OnDictationStateChanged(object? sender, bool isDictating)
+    {
+        Application.Current?.Dispatcher?.Invoke(() =>
+        {
+            OnPropertyChanged(nameof(IsDictating));
+            StatusMessage = isDictating ? "Listening... Speak now." : "Dictation stopped.";
+        });
+    }
+
     private void OnSpeechRecognized(object? sender, string text)
     {
         Application.Current?.Dispatcher?.Invoke(() =>
@@ -1363,6 +1391,7 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         CancelPendingAutoSave();
         _speechService.SpeechRecognized -= OnSpeechRecognized;
+        _speechService.DictationStateChanged -= OnDictationStateChanged;
         Inspector.PropertyChanged -= OnInspectorPropertyChanged;
         InferenceSettings.PropertyChanged -= OnInferenceSettingsPropertyChanged;
         ConversationManager.PropertyChanged -= OnConversationManagerPropertyChanged;

@@ -8,7 +8,7 @@
             <ResourceDictionary.MergedDictionaries>
                 <!-- Merge the Markdig.Wpf resource dictionary -->
                 <ResourceDictionary Source="pack://application:,,,/Markdig.Wpf;component/Themes/Generic.xaml" />
-                <ResourceDictionary Source="Themes/LightTheme.xaml" />
+                <ResourceDictionary Source="Themes/DarkTheme.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <!-- Converters -->

@@ -24,6 +24,7 @@ public partial class SpeechService : ISpeechService
     public IReadOnlyList<string> AvailableVoices => _availableVoices;
 
     public event EventHandler<string>? SpeechRecognized;
+    public event EventHandler<bool>? DictationStateChanged;
 
     public SpeechService(ILogger<SpeechService> logger)
     {
@@ -35,7 +36,7 @@ public partial class SpeechService : ISpeechService
             var voices = _synthesizer.GetInstalledVoices();
             foreach (var v in voices)
             {
-                if (v.Enabled)
+                if (v.Enabled && !string.IsNullOrEmpty(v.VoiceInfo.Name))
                 {
                     _availableVoices.Add(v.VoiceInfo.Name);
                 }
@@ -116,6 +117,7 @@ public partial class SpeechService : ISpeechService
     public void ToggleDictation()
     {
         if (_disposed || _speechRecognizer == null || !IsDictationAvailable) return;
+        bool previous = _isDictating;
         try
         {
             if (!_isDictating)
@@ -133,6 +135,11 @@ public partial class SpeechService : ISpeechService
         {
             _logger.LogError(ex, "Failed to toggle dictation");
             _isDictating = false;
+        }
+
+        if (_isDictating != previous)
+        {
+            DictationStateChanged?.Invoke(this, _isDictating);
         }
     }
 
@@ -173,7 +180,7 @@ public partial class SpeechService : ISpeechService
         }
     }
 
-    private static string CleanMarkdownForTts(string markdown)
+    public static string CleanMarkdownForTts(string markdown)
     {
         if (string.IsNullOrEmpty(markdown)) return string.Empty;
 
@@ -191,23 +198,34 @@ public partial class SpeechService : ISpeechService
 
             if (!inCodeBlock)
             {
-                sb.AppendLine(line);
+                sb.AppendLine(HeadingPrefixRegex().Replace(line, ""));
             }
         }
 
         string cleanText = sb.ToString();
-        cleanText = MarkdownFormattingRegex().Replace(cleanText, "");
         cleanText = MarkdownLinkRegex().Replace(cleanText, "$1");
+        cleanText = InlineCodeRegex().Replace(cleanText, "$1");
+        cleanText = BoldItalicRegex().Replace(cleanText, "$1");
+        cleanText = StrikethroughRegex().Replace(cleanText, "$1");
 
         return cleanText.Trim();
     }
 
-    [GeneratedRegex(@"[*_`#~]")]
-    private static partial Regex MarkdownFormattingRegex();
+    [GeneratedRegex(@"^\s{0,3}#{1,6}\s+")]
+    private static partial Regex HeadingPrefixRegex();
+
+    [GeneratedRegex(@"`([^`]+)`")]
+    private static partial Regex InlineCodeRegex();
+
+    // Only strip paired emphasis delimiters at word boundaries so snake_case and 2 * 3 remain intact.
+    [GeneratedRegex(@"(?<!\w)(?:\*\*|__|[*_])(.+?)(?:\*\*|__|[*_])(?!\w)")]
+    private static partial Regex BoldItalicRegex();
+
+    [GeneratedRegex(@"~~(.+?)~~")]
+    private static partial Regex StrikethroughRegex();
 
     [GeneratedRegex(@"\[([^\]]+)\]\([^)]+\)")]
     private static partial Regex MarkdownLinkRegex();
-
     public void Dispose()
     {
         if (_disposed) return;

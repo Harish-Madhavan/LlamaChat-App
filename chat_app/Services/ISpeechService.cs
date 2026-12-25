@@ -11,6 +11,7 @@ public interface ISpeechService : IDisposable
     IReadOnlyList<string> AvailableVoices { get; }
 
     event EventHandler<string>? SpeechRecognized;
+    event EventHandler<bool>? DictationStateChanged;
 
     void Speak(string text, double rate = 0, string? voiceName = null);
     void StopSpeaking();

@@ -18,7 +18,8 @@
             <!-- Title -->
             <DockPanel Grid.Row="0" LastChildFill="True" Margin="0,0,0,10">
                 <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource CloseTabButtonStyle}"
-                        Command="{Binding ToggleInspectorCommand}" Width="16" Height="16" VerticalAlignment="Center" />
+                        Command="{Binding ToggleInspectorCommand}" Width="16" Height="16" VerticalAlignment="Center"
+                        AutomationProperties.Name="Close inspector" />
                 <TextBlock Text="INSPECTOR &amp; ANALYTICS" FontWeight="Bold" FontSize="10"
                            Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
             </DockPanel>

@@ -18,6 +18,7 @@ public class LlamaService : ILLamaService
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateLock = new();
     private readonly Dictionary<string, int> _tokenCountCache = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _tokenCountCacheOrder = new();
     private const int MaxTokenCountCacheEntries = 1000;
     private LLamaWeights? _model;
     private LLamaContext? _context;
@@ -36,7 +37,7 @@ public class LlamaService : ILLamaService
         _logger = logger;
     }
 
-    public async Task LoadModelAsync(string modelPath, ModelParams parameters)
+    public async Task LoadModelAsync(string modelPath, ModelParams parameters, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(modelPath) || !File.Exists(modelPath))
         {
@@ -48,11 +49,12 @@ public class LlamaService : ILLamaService
             modelPath, parameters.ContextSize, parameters.GpuLayerCount);
 
         var sw = Stopwatch.StartNew();
-        await _gate.WaitAsync().ConfigureAwait(false);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await Task.Run(() =>
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 lock (_stateLock)
                 {
                     UnloadModelLocked();
@@ -61,7 +63,7 @@ public class LlamaService : ILLamaService
                     _modelPath = modelPath;
                     _context = _model.CreateContext(parameters);
                 }
-            }).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
             sw.Stop();
             _logger.LogInformation("Model loaded successfully in {Elapsed}ms", sw.ElapsedMilliseconds);
         }
@@ -107,14 +109,7 @@ public class LlamaService : ILLamaService
         _modelPath = string.Empty;
         _modelParams = null;
         _tokenCountCache.Clear();
-
-        // Only pay for a full GC when native weights were actually mapped.
-        // Callers on the UI thread should prefer Task.Run(UnloadModel) for large models.
-        if (hadModel)
-        {
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-        }
+        _tokenCountCacheOrder.Clear();
     }
 
     public void InitializeSession(string systemPrompt)
@@ -285,11 +280,11 @@ public class LlamaService : ILLamaService
         {
             foreach (var msg in historyMessages)
             {
-                if (msg.Author == "User")
+                if (msg.Author == AppConstants.ROLE_USER)
                     history.AddMessage(AuthorRole.User, msg.Text);
-                else if (msg.Author == "Assistant")
+                else if (msg.Author == AppConstants.ROLE_ASSISTANT)
                     history.AddMessage(AuthorRole.Assistant, msg.Text);
-                else if (msg.Author == "System" || msg.Author == "Error")
+                else if (msg.Author == AppConstants.ROLE_SYSTEM || msg.Author == AppConstants.ROLE_ERROR)
                     history.AddMessage(AuthorRole.System, msg.Text);
             }
         }
@@ -326,7 +321,16 @@ public class LlamaService : ILLamaService
         {
             // Same-model contexts share a tokenizer, so entries survive restores;
             // only model load/unload (see UnloadModelLocked) invalidates them.
-            if (_tokenCountCache.Count >= MaxTokenCountCacheEntries) _tokenCountCache.Clear();
+            if (!_tokenCountCache.ContainsKey(text))
+            {
+                while (_tokenCountCache.Count >= MaxTokenCountCacheEntries && _tokenCountCacheOrder.First != null)
+                {
+                    var oldest = _tokenCountCacheOrder.First.Value;
+                    _tokenCountCacheOrder.RemoveFirst();
+                    _tokenCountCache.Remove(oldest);
+                }
+                _tokenCountCacheOrder.AddLast(text);
+            }
             _tokenCountCache[text] = count;
         }
         return count;

@@ -10,7 +10,7 @@
             </Grid.RowDefinitions>
 
             <!-- Row 1: Primary Sampler Settings -->
-            <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
+            <WrapPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
                 <TextBlock Text="Temp:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
                 <Slider x:Name="TemperatureSlider" Width="80" Minimum="0" Maximum="2.0" SmallChange="0.1" TickFrequency="0.1" Margin="6,0,6,0"
                         Value="{Binding Temperature, Mode=TwoWay}" VerticalAlignment="Center" />
@@ -50,10 +50,10 @@
                 <Slider x:Name="FrequencyPenaltySlider" Width="70" Minimum="-2.0" Maximum="2.0" SmallChange="0.1" TickFrequency="0.1" Margin="6,0,6,0"
                         Value="{Binding FrequencyPenalty, Mode=TwoWay}" VerticalAlignment="Center" />
                 <TextBlock Text="{Binding ElementName=FrequencyPenaltySlider, Path=Value, StringFormat={}{0:F1}}" VerticalAlignment="Center" Width="25" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
-            </StackPanel>
+            </WrapPanel>
 
             <!-- Row 2: Model Lifecycle & System parameters -->
-            <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center">
+            <WrapPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center">
                 <TextBlock Text="Max Tokens:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
                 <TextBox Width="45" VerticalContentAlignment="Center" Margin="6,0,0,0" Padding="4,2" FontSize="11"
                          Text="{Binding MaxTokens, Mode=TwoWay}"
@@ -95,10 +95,10 @@
                 <Button Content="Apply Settings" Padding="12,3" Command="{Binding ReloadModelCommand}" ToolTip="Apply Settings &amp; Reload Model" FontSize="11" FontWeight="SemiBold" />
                 <Button Content="Reset Defaults" Margin="8,0,0,0" Padding="12,3" Command="{Binding ResetSettingsCommand}" ToolTip="Reset inference settings to default values" FontSize="11" FontWeight="SemiBold" />
                 <Button Content="Purge Cache" Margin="8,0,0,0" Padding="10,3" Command="{Binding PurgeCacheCommand}" ToolTip="Purge active KV Cache context" FontSize="11" FontWeight="SemiBold" />
-            </StackPanel>
+            </WrapPanel>
 
             <!-- Row 3: RAG & TTS Speech Settings -->
-            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+            <WrapPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
                 <TextBlock Text="RAG Chunk Size:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource PrimaryTextBrush}" />
                 <Slider x:Name="RagChunkSizeSlider" Width="70" Minimum="50" Maximum="500" SmallChange="10" LargeChange="50" TickFrequency="50" Margin="6,0,6,0"
                         Value="{Binding RagChunkSize, Mode=TwoWay}" VerticalAlignment="Center" />
@@ -128,7 +128,7 @@
                 <Separator Background="{DynamicResource BorderBrush}" Margin="8,0" Width="1" Height="15" />
 
                 <Button Content="🛑 Stop TTS" Padding="8,2" Command="{Binding StopSpeakingCommand}" FontSize="11" FontWeight="SemiBold" ToolTip="Stop active read-aloud" />
-            </StackPanel>
+            </WrapPanel>
         </Grid>
     </Border>
 </UserControl>

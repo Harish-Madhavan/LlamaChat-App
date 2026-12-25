@@ -26,5 +26,18 @@
     <SolidColorBrush x:Key="UserBubbleTextBrush" Color="#E0E7FF" />
     <SolidColorBrush x:Key="AssistantBubbleBackgroundBrush" Color="#18181B" />
     <SolidColorBrush x:Key="AssistantBubbleTextBrush" Color="#FAFAFA" />
+
+    <!-- Role & Semantic Status Colors -->
+    <SolidColorBrush x:Key="RoleUserBrush" Color="#818CF8" />
+    <SolidColorBrush x:Key="RoleAssistantBrush" Color="#4ADE80" />
+    <SolidColorBrush x:Key="RoleSystemBrush" Color="#A1A1AA" />
+    <SolidColorBrush x:Key="RoleErrorBrush" Color="#F87171" />
+    <SolidColorBrush x:Key="ErrorBackgroundBrush" Color="#450A0A" />
+    <SolidColorBrush x:Key="ErrorHoverBackgroundBrush" Color="#7F1D1D" />
+    <SolidColorBrush x:Key="ErrorBorderBrush" Color="#991B1B" />
+    <SolidColorBrush x:Key="ErrorTextBrush" Color="#FECACA" />
+    <SolidColorBrush x:Key="StatusOkBrush" Color="#4ADE80" />
+    <SolidColorBrush x:Key="StatusWarningBrush" Color="#FB923C" />
+    <SolidColorBrush x:Key="StatusCriticalBrush" Color="#F87171" />
     
 </ResourceDictionary>

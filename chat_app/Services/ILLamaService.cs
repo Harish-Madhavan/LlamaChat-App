@@ -20,7 +20,7 @@ public interface ILLamaService : IDisposable
     string ModelPath { get; }
     int ContextSize { get; }
 
-    Task LoadModelAsync(string modelPath, ModelParams parameters);
+    Task LoadModelAsync(string modelPath, ModelParams parameters, CancellationToken cancellationToken = default);
     void UnloadModel();
 
     void InitializeSession(string systemPrompt);

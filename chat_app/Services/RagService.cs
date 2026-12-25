@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -22,6 +23,12 @@ public class RagService : IRagService
         "had", "this", "that", "these", "those"
     };
 
+    private static readonly HashSet<string> TechnicalShortTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "ai", "ml", "ui", "ux", "io", "os", "db", "id", "js", "ts", "go", "py", "cs",
+        "c#", "vr", "ar", "ci", "cd", "ip", "qr", "qa", "gc", "kv", "pr"
+    };
+
     private static readonly string[] DocumentIntentKeywords = new[]
     {
         "document", "pdf", "file", "attach", "summar", "about", "read", "overview", "contents", "explain", "what is", "what does", "tell me"
@@ -37,9 +44,23 @@ public class RagService : IRagService
     private const long MaxPlainTextBytes = 10 * 1024 * 1024; // 10 MB safety limit
     private const int MaxCachedDocumentEntries = 64;
     private readonly Dictionary<string, List<CachedChunk>> _chunkCache = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _chunkCacheOrder = new();
     private readonly object _chunkCacheLock = new();
 
     private static readonly char[] TokenSeparators = new[] { ' ', '\t', '\n', '\r', '.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '{', '}', '-', '_', '"', '\'', '/' };
+
+    /// <summary>
+    /// Computes a safe character budget for injected RAG context based on the active
+    /// model's context window, reserved generation tokens, and tokens already used.
+    /// </summary>
+    public static int CalculateContextCharBudget(int contextSize, int maxTokens, int usedTokens)
+    {
+        int effectiveContext = contextSize > 0 ? contextSize : AppConstants.DEFAULT_CONTEXT_SIZE;
+        int remainingTokens = Math.Max(0, effectiveContext - Math.Max(0, maxTokens) - Math.Max(0, usedTokens) - 100);
+        int ragTokenBudget = (int)(remainingTokens * 0.35);
+        int estimatedChars = ragTokenBudget * 4;
+        return Math.Clamp(estimatedChars, 400, 4000);
+    }
 
     public List<string> Tokenize(string text)
     {
@@ -47,7 +68,7 @@ public class RagService : IRagService
 
         return text.Split(TokenSeparators, StringSplitOptions.RemoveEmptyEntries)
                    .Select(t => t.ToLowerInvariant().Trim())
-                   .Where(t => t.Length > 2 && !StopWords.Contains(t))
+                   .Where(t => !StopWords.Contains(t) && (t.Length > 2 || TechnicalShortTokens.Contains(t)))
                    .ToList();
     }
 
@@ -147,6 +168,7 @@ public class RagService : IRagService
     private sealed class CachedChunk
     {
         public string SourceFileName { get; init; } = string.Empty;
+        public string LocationLabel { get; init; } = string.Empty;
         public string Text { get; init; } = string.Empty;
         public Dictionary<string, int> TermFrequencies { get; init; } = new();
     }
@@ -159,7 +181,8 @@ public class RagService : IRagService
 
     private List<CachedChunk> GetOrBuildDocumentChunks(AttachedDocument doc, string fullText, int chunkSizeWords, int overlapWords)
     {
-        string cacheKey = $"{doc.Id}:{chunkSizeWords}:{overlapWords}:{fullText.Length}";
+        string contentHash = ComputeContentHashPrefix(fullText);
+        string cacheKey = $"{doc.Id}:{chunkSizeWords}:{overlapWords}:{contentHash}";
         lock (_chunkCacheLock)
         {
             if (_chunkCache.TryGetValue(cacheKey, out var cached))
@@ -170,9 +193,9 @@ public class RagService : IRagService
 
         var built = new List<CachedChunk>();
         var chunks = ChunkText(fullText, chunkSizeWords, overlapWords);
-        foreach (var p in chunks)
+        for (int idx = 0; idx < chunks.Count; idx++)
         {
-            var cleanP = p.Trim();
+            var cleanP = chunks[idx].Trim();
             if (string.IsNullOrWhiteSpace(cleanP)) continue;
 
             var terms = Tokenize(cleanP);
@@ -187,6 +210,7 @@ public class RagService : IRagService
             built.Add(new CachedChunk
             {
                 SourceFileName = doc.FileName,
+                LocationLabel = $"Chunk {idx + 1}",
                 Text = cleanP,
                 TermFrequencies = tf
             });
@@ -194,14 +218,26 @@ public class RagService : IRagService
 
         lock (_chunkCacheLock)
         {
-            if (_chunkCache.Count >= MaxCachedDocumentEntries)
+            if (!_chunkCache.ContainsKey(cacheKey))
             {
-                _chunkCache.Clear();
+                while (_chunkCache.Count >= MaxCachedDocumentEntries && _chunkCacheOrder.First != null)
+                {
+                    var oldest = _chunkCacheOrder.First.Value;
+                    _chunkCacheOrder.RemoveFirst();
+                    _chunkCache.Remove(oldest);
+                }
+                _chunkCacheOrder.AddLast(cacheKey);
             }
             _chunkCache[cacheKey] = built;
         }
 
         return built;
+    }
+
+    private static string ComputeContentHashPrefix(string text)
+    {
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
+        return Convert.ToHexString(hash, 0, 8);
     }
 
     public async Task<(string ContextText, List<RagSnippet> Snippets)> RetrieveRelevantContextAsync(
@@ -329,6 +365,7 @@ public class RagService : IRagService
         var snippets = rankedParagraphs.Select(p => new RagSnippet
         {
             SourceFileName = p.Chunk.SourceFileName,
+            LocationLabel = p.Chunk.LocationLabel,
             Text = p.Chunk.Text,
             Score = p.Score
         }).ToList();
@@ -336,6 +373,7 @@ public class RagService : IRagService
         var sb = new StringBuilder();
         foreach (var p in rankedParagraphs)
         {
+            string location = string.IsNullOrEmpty(p.Chunk.LocationLabel) ? string.Empty : $" [{p.Chunk.LocationLabel}]";
             if (sb.Length + p.Chunk.Text.Length > maxCharacters)
             {
                 if (sb.Length == 0)
@@ -343,14 +381,14 @@ public class RagService : IRagService
                     string truncated = p.Chunk.Text.Length > maxCharacters
                         ? p.Chunk.Text.Substring(0, maxCharacters) + "..."
                         : p.Chunk.Text;
-                    sb.AppendLine($"--- Snippet from {p.Chunk.SourceFileName} (Relevance: {p.Score:F2}) ---");
+                    sb.AppendLine($"--- Snippet from {p.Chunk.SourceFileName}{location} (Relevance: {p.Score:F2}) ---");
                     sb.AppendLine(truncated);
                     sb.AppendLine();
                 }
                 break;
             }
 
-            sb.AppendLine($"--- Snippet from {p.Chunk.SourceFileName} (Relevance: {p.Score:F2}) ---");
+            sb.AppendLine($"--- Snippet from {p.Chunk.SourceFileName}{location} (Relevance: {p.Score:F2}) ---");
             sb.AppendLine(p.Chunk.Text);
             sb.AppendLine();
         }
@@ -365,10 +403,9 @@ public class RagService : IRagService
     {
         if (IsQueryAboutDocument(prompt))
         {
-            var firstDoc = docList.FirstOrDefault();
-            if (firstDoc != null)
+            foreach (var doc in docList)
             {
-                string fullText = await GetDocumentTextAsync(firstDoc).ConfigureAwait(false);
+                string fullText = await GetDocumentTextAsync(doc).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(fullText))
                 {
                     string fallbackText = fullText.Length > maxCharacters ? fullText.Substring(0, maxCharacters) + "..." : fullText;
@@ -376,7 +413,8 @@ public class RagService : IRagService
                     {
                         new RagSnippet
                         {
-                            SourceFileName = firstDoc.FileName,
+                            SourceFileName = doc.FileName,
+                            LocationLabel = "Excerpt",
                             Text = fallbackText,
                             Score = 1.0
                         }

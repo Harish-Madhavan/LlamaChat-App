@@ -151,7 +151,8 @@
                                     <TextBlock Text="{Binding Title}" VerticalAlignment="Center" FontSize="12.5" Margin="4,0,8,0"/>
                                     <Button Content="✕" Style="{StaticResource CloseTabButtonStyle}"
                                             Command="{Binding DataContext.CloseConversationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding}"/>
+                                            CommandParameter="{Binding}"
+                                            AutomationProperties.Name="Close conversation"/>
                                 </StackPanel>
                             </DataTemplate>
                         </TabControl.ItemTemplate>
@@ -173,7 +174,8 @@
                                     <TextBlock Text="{Binding FileName}" VerticalAlignment="Center" FontSize="11.5" MaxWidth="180" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource PrimaryTextBrush}"/>
                                     <Button Content="✕" Style="{StaticResource CloseTabButtonStyle}" Margin="8,0,0,0"
                                             Command="{Binding DataContext.DeleteDocumentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding}"/>
+                                            CommandParameter="{Binding}"
+                                            AutomationProperties.Name="Remove attached document"/>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>
@@ -197,9 +199,9 @@
                                   Background="{DynamicResource ControlBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
                                   BorderThickness="1" BorderBrush="{DynamicResource ControlBorderBrush}"/>
                         <Button Content="💾" Width="22" Height="22" Margin="6,0,0,0" Padding="0" FontSize="11" ToolTip="Save current prompt as custom preset"
-                                Command="{Binding SaveCustomPresetCommand}" Focusable="False"/>
+                                Command="{Binding SaveCustomPresetCommand}" Focusable="False" AutomationProperties.Name="Save custom preset"/>
                         <Button Content="🗑️" Width="22" Height="22" Margin="6,0,0,0" Padding="0" FontSize="11" ToolTip="Delete selected custom preset"
-                                Command="{Binding DeleteCustomPresetCommand}" Focusable="False"/>
+                                Command="{Binding DeleteCustomPresetCommand}" Focusable="False" AutomationProperties.Name="Delete custom preset"/>
                     </StackPanel>
                 </Grid>
                 <TextBox Grid.Row="1" Text="{Binding SystemPrompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
@@ -262,6 +264,7 @@
                                     
                                     <Button DockPanel.Dock="Right" Content="🔊" Width="18" Height="18" Padding="0" Margin="8,0,0,0"
                                             VerticalAlignment="Center" Focusable="False" ToolTip="Read Aloud"
+                                            AutomationProperties.Name="Read message aloud"
                                             Command="{Binding DataContext.SpeakMessageCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                             CommandParameter="{Binding Text}">
                                         <Button.Style>
@@ -281,16 +284,16 @@
                                                FontWeight="SemiBold">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="DarkSlateGray" />
+                                                <Setter Property="Foreground" Value="{DynamicResource RoleSystemBrush}" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding Author}" Value="User">
-                                                        <Setter Property="Foreground" Value="DodgerBlue" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource RoleUserBrush}" />
                                                     </DataTrigger>
                                                     <DataTrigger Binding="{Binding Author}" Value="Assistant">
-                                                        <Setter Property="Foreground" Value="DarkGreen" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource RoleAssistantBrush}" />
                                                     </DataTrigger>
                                                     <DataTrigger Binding="{Binding Author}" Value="Error">
-                                                        <Setter Property="Foreground" Value="#DC2626" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource RoleErrorBrush}" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -316,9 +319,9 @@
                                                     <Setter Property="TextBlock.Foreground" Value="{DynamicResource SecondaryTextBrush}" />
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding Author}" Value="Error">
-                                                    <Setter Property="Background" Value="#FEE2E2" />
-                                                    <Setter Property="BorderBrush" Value="#FCA5A5" />
-                                                    <Setter Property="TextBlock.Foreground" Value="#991B1B" />
+                                                    <Setter Property="Background" Value="{DynamicResource ErrorBackgroundBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource ErrorBorderBrush}" />
+                                                    <Setter Property="TextBlock.Foreground" Value="{DynamicResource ErrorTextBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -412,12 +415,12 @@
                     IsEnabled="{Binding IsGenerating}" Command="{Binding StopGenerationCommand}">
                 <Button.Style>
                     <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                        <Setter Property="Background" Value="#FEE2E2" />
-                        <Setter Property="Foreground" Value="#991B1B" />
-                        <Setter Property="BorderBrush" Value="#FCA5A5" />
+                        <Setter Property="Background" Value="{DynamicResource ErrorBackgroundBrush}" />
+                        <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource ErrorBorderBrush}" />
                         <Style.Triggers>
                             <Trigger Property="IsMouseOver" Value="true">
-                                <Setter Property="Background" Value="#FCA5A5" />
+                                <Setter Property="Background" Value="{DynamicResource ErrorHoverBackgroundBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="false">
                                 <Setter Property="Opacity" Value="0.4" />
@@ -429,14 +432,15 @@
             
             <!-- Voice Dictation Button -->
             <Button Grid.Column="3" Content="🎤" Margin="10,0,0,0" Padding="15,10" FontSize="13.5" FontWeight="SemiBold"
-                    IsEnabled="{Binding IsIdle}" Command="{Binding ToggleDictationCommand}" ToolTip="Toggle voice dictation (offline)">
+                    IsEnabled="{Binding IsIdle}" Command="{Binding ToggleDictationCommand}" ToolTip="Toggle voice dictation (offline)"
+                    AutomationProperties.Name="Toggle voice dictation">
                 <Button.Style>
                     <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsDictating}" Value="True">
-                                <Setter Property="Background" Value="#FEE2E2" />
-                                <Setter Property="Foreground" Value="#DC2626" />
-                                <Setter Property="BorderBrush" Value="#EF4444" />
+                                <Setter Property="Background" Value="{DynamicResource ErrorBackgroundBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource RoleErrorBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource RoleErrorBrush}" />
                                 <Setter Property="BorderThickness" Value="1.5" />
                             </DataTrigger>
                         </Style.Triggers>
@@ -487,16 +491,16 @@
                     <TextBlock Text="{Binding ContextUsageString}" FontWeight="SemiBold" FontSize="11">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
-                                <Setter Property="Foreground" Value="Gray" />
+                                <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding ContextUsageLevel}" Value="Normal">
-                                        <Setter Property="Foreground" Value="#28A745" />
+                                        <Setter Property="Foreground" Value="{DynamicResource StatusOkBrush}" />
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding ContextUsageLevel}" Value="Warning">
-                                        <Setter Property="Foreground" Value="#FD7E14" />
+                                        <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding ContextUsageLevel}" Value="Critical">
-                                        <Setter Property="Foreground" Value="#DC3545" />
+                                        <Setter Property="Foreground" Value="{DynamicResource StatusCriticalBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
