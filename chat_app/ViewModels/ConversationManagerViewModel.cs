@@ -265,10 +265,12 @@ public sealed class ConversationManagerViewModel : ViewModelBase
             ExtractedText = doc.ExtractedText
         };
 
-        if (!string.IsNullOrEmpty(doc.ExtractedText))
-        {
-            _storageService.CloneDocumentOffload(doc.Id, newDoc.Id, doc.ExtractedText);
-        }
+        // Always clone by document ID: loaded conversations have [JsonIgnore] ExtractedText
+        // empty until queried, so skipping when ExtractedText is empty breaks clones/forks.
+        _storageService.CloneDocumentOffload(
+            doc.Id,
+            newDoc.Id,
+            string.IsNullOrEmpty(doc.ExtractedText) ? null : doc.ExtractedText);
 
         return newDoc;
     }

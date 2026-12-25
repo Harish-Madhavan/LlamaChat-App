@@ -1,5 +1,6 @@
 using LlamaChatApp.Commands;
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -7,6 +8,16 @@ namespace LlamaChatApp.Tests;
 
 public class AsyncRelayCommandTests
 {
+    private sealed class CapturingSyncContext : SynchronizationContext
+    {
+        public int PostCount { get; private set; }
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            PostCount++;
+            d(state);
+        }
+    }
+
     [Fact]
     public async Task Execute_RunsAsyncActionSuccessfully()
     {
@@ -63,5 +74,34 @@ public class AsyncRelayCommandTests
         Assert.False(command.CanExecute(null));
         Assert.False(command.CanExecute("invalid"));
         Assert.True(command.CanExecute("valid"));
+    }
+
+    [Fact]
+    public async Task Execute_RaisesExecutionFailedOnCapturedSynchronizationContext()
+    {
+        var previous = SynchronizationContext.Current;
+        var capture = new CapturingSyncContext();
+        var tcs = new TaskCompletionSource<Exception>();
+        var command = new AsyncRelayCommand(async _ =>
+        {
+            await Task.Yield();
+            await Task.Delay(10);
+            throw new InvalidOperationException("boom");
+        });
+        command.ExecutionFailed += (_, ex) => tcs.TrySetResult(ex);
+
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(capture);
+            command.Execute(null);
+            var ex = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.IsType<InvalidOperationException>(ex);
+            Assert.True(capture.PostCount >= 1);
+            Assert.False(command.IsExecuting);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
     }
 }

@@ -33,7 +33,7 @@ public static class AppConstants
     public const double DEFAULT_TOP_P = 0.9;
     public const int DEFAULT_MAX_TOKENS = 256;
     public const int DEFAULT_GPU_LAYERS = 0;
-    public const int DEFAULT_CONTEXT_SIZE = 512;
+    public const int DEFAULT_CONTEXT_SIZE = 2048;
     public const string DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant.";
     public static System.Collections.Generic.IReadOnlyDictionary<string, string> SystemPromptPresets => _systemPromptPresets;
     private static readonly System.Collections.Generic.Dictionary<string, string> _systemPromptPresets = new System.Collections.Generic.Dictionary<string, string>

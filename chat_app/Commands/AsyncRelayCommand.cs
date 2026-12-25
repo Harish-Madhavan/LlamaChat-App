@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
 
@@ -47,7 +48,9 @@ public class AsyncRelayCommand : ICommand
     {
         if (!CanExecute(parameter)) return;
 
+        var syncContext = SynchronizationContext.Current;
         IsExecuting = true;
+        Exception? failure = null;
         try
         {
             await _execute(parameter).ConfigureAwait(false);
@@ -55,11 +58,19 @@ public class AsyncRelayCommand : ICommand
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"AsyncRelayCommand error: {ex}");
-            try { ExecutionFailed?.Invoke(this, ex); } catch { }
+            failure = ex;
         }
         finally
         {
-            IsExecuting = false;
+            PostToContext(syncContext, () =>
+            {
+                // Reset executing state before notifying listeners so retry handlers see CanExecute == true.
+                IsExecuting = false;
+                if (failure != null)
+                {
+                    try { ExecutionFailed?.Invoke(this, failure); } catch { }
+                }
+            });
         }
     }
 
@@ -68,6 +79,7 @@ public class AsyncRelayCommand : ICommand
     {
         if (!CanExecute(parameter)) return;
 
+        var syncContext = SynchronizationContext.Current;
         IsExecuting = true;
         try
         {
@@ -75,7 +87,19 @@ public class AsyncRelayCommand : ICommand
         }
         finally
         {
-            IsExecuting = false;
+            PostToContext(syncContext, () => IsExecuting = false);
+        }
+    }
+
+    private static void PostToContext(SynchronizationContext? syncContext, Action action)
+    {
+        if (syncContext == null || ReferenceEquals(syncContext, SynchronizationContext.Current))
+        {
+            action();
+        }
+        else
+        {
+            syncContext.Post(_ => action(), null);
         }
     }
 }

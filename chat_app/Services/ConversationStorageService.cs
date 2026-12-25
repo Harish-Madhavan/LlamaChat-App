@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -36,6 +37,18 @@ public class ConversationStorageService : IConversationStorageService
         public string Author { get; set; } = string.Empty;
         public string Text { get; set; } = string.Empty;
         public DateTime Timestamp { get; set; }
+        public int? TokenCount { get; set; }
+        public double? ElapsedSeconds { get; set; }
+        public double? TokensPerSecond { get; set; }
+    }
+
+    private sealed class CacheManifest
+    {
+        public string ModelPath { get; set; } = string.Empty;
+        public long ModelFileSize { get; set; }
+        public long ModelLastWriteTimeUtcTicks { get; set; }
+        public int ContextSize { get; set; }
+        public string SystemPromptHash { get; set; } = string.Empty;
     }
 
     public async Task<List<ChatConversation>> LoadConversationsAsync(string? customPath = null)
@@ -62,7 +75,7 @@ public class ConversationStorageService : IConversationStorageService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to load conversations from {Path}", path);
-            BackupCorruptFile(path);
+            AtomicFileHelper.BackupCorruptFile(path, _logger);
         }
         finally
         {
@@ -70,25 +83,6 @@ public class ConversationStorageService : IConversationStorageService
         }
 
         return result;
-    }
-
-    /// <summary>
-    /// Moves an unreadable conversations file aside so a crash mid-save can never
-    /// wipe the user's history without leaving recoverable evidence on disk.
-    /// </summary>
-    private void BackupCorruptFile(string path)
-    {
-        try
-        {
-            if (!File.Exists(path)) return;
-            string backupPath = $"{path}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}.bak";
-            File.Move(path, backupPath);
-            _logger.LogWarning("Backed up unreadable conversations file to {BackupPath}", backupPath);
-        }
-        catch (Exception backupEx)
-        {
-            _logger.LogWarning(backupEx, "Failed to back up corrupt conversations file at {Path}", path);
-        }
     }
 
     public async Task SaveConversationsAsync(IEnumerable<ChatConversation> conversations, string? customPath = null)
@@ -189,6 +183,71 @@ public class ConversationStorageService : IConversationStorageService
     public string GetConversationCachePath(string conversationId) =>
         _appPaths.GetConversationCachePath(conversationId);
 
+    public void SaveCacheManifest(string conversationId, string modelPath, int contextSize, string systemPrompt)
+    {
+        if (string.IsNullOrEmpty(conversationId) || string.IsNullOrEmpty(modelPath)) return;
+        try
+        {
+            var manifest = BuildCacheManifest(modelPath, contextSize, systemPrompt);
+            if (manifest == null) return;
+            string manifestPath = _appPaths.GetConversationCacheManifestPath(conversationId);
+            string json = JsonSerializer.Serialize(manifest);
+            AtomicFileHelper.WriteAllTextAtomic(manifestPath, json);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to save cache manifest for {ConversationId}", conversationId);
+        }
+    }
+
+    public bool IsCacheManifestValid(string conversationId, string modelPath, int contextSize, string systemPrompt)
+    {
+        if (string.IsNullOrEmpty(conversationId) || string.IsNullOrEmpty(modelPath)) return false;
+        try
+        {
+            string manifestPath = _appPaths.GetConversationCacheManifestPath(conversationId);
+            if (!File.Exists(manifestPath)) return false;
+
+            string json = File.ReadAllText(manifestPath);
+            var saved = JsonSerializer.Deserialize<CacheManifest>(json);
+            if (saved == null) return false;
+
+            var current = BuildCacheManifest(modelPath, contextSize, systemPrompt);
+            if (current == null) return false;
+
+            return string.Equals(saved.ModelPath, current.ModelPath, StringComparison.OrdinalIgnoreCase) &&
+                   saved.ModelFileSize == current.ModelFileSize &&
+                   saved.ModelLastWriteTimeUtcTicks == current.ModelLastWriteTimeUtcTicks &&
+                   saved.ContextSize == current.ContextSize &&
+                   string.Equals(saved.SystemPromptHash, current.SystemPromptHash, StringComparison.Ordinal);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to validate cache manifest for {ConversationId}", conversationId);
+            return false;
+        }
+    }
+
+    private static CacheManifest? BuildCacheManifest(string modelPath, int contextSize, string systemPrompt)
+    {
+        if (!File.Exists(modelPath)) return null;
+        var info = new FileInfo(modelPath);
+        return new CacheManifest
+        {
+            ModelPath = Path.GetFullPath(modelPath),
+            ModelFileSize = info.Length,
+            ModelLastWriteTimeUtcTicks = info.LastWriteTimeUtc.Ticks,
+            ContextSize = contextSize,
+            SystemPromptHash = ComputeHash(systemPrompt ?? string.Empty)
+        };
+    }
+
+    private static string ComputeHash(string text)
+    {
+        byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(text));
+        return Convert.ToHexString(bytes);
+    }
+
     public void InvalidateConversationCache(string conversationId)
     {
         if (string.IsNullOrEmpty(conversationId)) return;
@@ -196,6 +255,8 @@ public class ConversationStorageService : IConversationStorageService
         {
             string cachePath = _appPaths.GetConversationCachePath(conversationId);
             if (File.Exists(cachePath)) File.Delete(cachePath);
+            string manifestPath = _appPaths.GetConversationCacheManifestPath(conversationId);
+            if (File.Exists(manifestPath)) File.Delete(manifestPath);
         }
         catch (Exception ex)
         {
@@ -222,6 +283,8 @@ public class ConversationStorageService : IConversationStorageService
                     if (lastWrite < cutOffDate)
                     {
                         File.Delete(file);
+                        string manifestPath = file + ".meta.json";
+                        if (File.Exists(manifestPath)) File.Delete(manifestPath);
                         deletedCount++;
                     }
                 }
@@ -272,7 +335,7 @@ public class ConversationStorageService : IConversationStorageService
             }
             else if (!string.IsNullOrEmpty(fallbackText))
             {
-                File.WriteAllText(destPath, fallbackText);
+                AtomicFileHelper.WriteAllTextAtomic(destPath, fallbackText);
             }
         }
         catch (Exception ex)
@@ -304,7 +367,15 @@ public class ConversationStorageService : IConversationStorageService
             LastUsedModelPath = c.LastUsedModelPath,
             Messages = c.Messages
                 .Where(m => !m.Text.StartsWith("[System Context", StringComparison.OrdinalIgnoreCase))
-                .Select(m => new SavedMessage { Author = m.Author, Text = m.Text, Timestamp = m.Timestamp }).ToList(),
+                .Select(m => new SavedMessage
+                {
+                    Author = m.Author,
+                    Text = m.Text,
+                    Timestamp = m.Timestamp,
+                    TokenCount = m.HasMetrics ? m.Metrics.TokenCount : null,
+                    ElapsedSeconds = m.HasMetrics ? m.Metrics.ElapsedTime.TotalSeconds : null,
+                    TokensPerSecond = m.HasMetrics ? m.Metrics.TokensPerSecond : null
+                }).ToList(),
             AttachedDocuments = c.AttachedDocuments.ToList()
         };
     }
@@ -320,12 +391,22 @@ public class ConversationStorageService : IConversationStorageService
 
         foreach (var sm in sc.Messages)
         {
-            conv.Messages.Add(new ChatMessage
+            var msg = new ChatMessage
             {
                 Author = sm.Author,
                 Text = sm.Text,
                 Timestamp = sm.Timestamp == default ? DateTime.Now : sm.Timestamp
-            });
+            };
+            if (sm.TokenCount.HasValue && sm.ElapsedSeconds.HasValue && sm.TokensPerSecond.HasValue)
+            {
+                msg.Metrics = new GenerationMetrics
+                {
+                    TokenCount = sm.TokenCount.Value,
+                    ElapsedTime = TimeSpan.FromSeconds(sm.ElapsedSeconds.Value),
+                    TokensPerSecond = sm.TokensPerSecond.Value
+                };
+            }
+            conv.Messages.Add(msg);
         }
 
         if (sc.AttachedDocuments != null)

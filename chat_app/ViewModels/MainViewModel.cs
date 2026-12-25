@@ -36,7 +36,11 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     #region Private Fields
     private CancellationTokenSource? _cts;
+    private CancellationTokenSource? _autoSaveCts;
+    private readonly object _autoSaveLock = new();
+    private long _restoreVersion;
     private string? _lastTokenizedInput;
+    private bool _disposed;
     private int _lastTokenCount;
     private bool _lastTokenCountModelLoaded;
     private string _lastTokenCountModelPath = string.Empty;
@@ -328,7 +332,18 @@ public class MainViewModel : ViewModelBase, IDisposable
         SendMessageCommand = new AsyncRelayCommand(async _ => await HandleUserPrompt(), _ => IsIdle && !string.IsNullOrWhiteSpace(UserInputText));
         StopGenerationCommand = new RelayCommand(_ => CancelGeneration(), _ => IsGenerating);
         ClearChatCommand = new RelayCommand(_ => ExecuteClearChat(), _ => IsModelLoaded && IsIdle);
-        ExitCommand = new RelayCommand(_ => { Dispose(); Application.Current?.Shutdown(); });
+        ExitCommand = new RelayCommand(_ =>
+        {
+            if (Application.Current?.MainWindow != null)
+            {
+                Application.Current.MainWindow.Close();
+            }
+            else
+            {
+                Dispose();
+                Application.Current?.Shutdown();
+            }
+        });
 
         NewConversationCommand = new RelayCommand(_ => ConversationManager.CreateNewConversation());
         CloseConversationCommand = new RelayCommand(obj => ConversationManager.CloseConversation(obj as ChatConversation), obj => obj is ChatConversation);
@@ -349,6 +364,7 @@ public class MainViewModel : ViewModelBase, IDisposable
                 InvalidateCurrentCache();
                 await RestoreContextFromConversationAsync(CurrentConversation);
             }
+            ScheduleConversationSave();
         }, _ => IsIdle && IsModelLoaded);
 
         DeleteMessageCommand = new AsyncRelayCommand(async obj =>
@@ -361,6 +377,7 @@ public class MainViewModel : ViewModelBase, IDisposable
                     InvalidateCurrentCache();
                     await RestoreContextFromConversationAsync(CurrentConversation);
                 }
+                ScheduleConversationSave();
             }
         }, _ => IsIdle);
 
@@ -394,6 +411,7 @@ public class MainViewModel : ViewModelBase, IDisposable
                 CurrentConversation.AttachedDocuments.Remove(doc);
                 InvalidateCurrentCache();
                 _storageService.DeleteDocumentOffload(doc.Id);
+                ScheduleConversationSave();
                 StatusMessage = $"Removed document: {doc.FileName}";
             }
         });
@@ -414,10 +432,46 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         ResetSettingsCommand = new RelayCommand(_ => InferenceSettings.ResetToDefaults());
 
+        SubscribeAsyncCommandErrors();
+
         _ = _analyticsService.LoadAnalyticsAsync();
 
         ConversationManager.EnsureDefaultConversation();
         UpdateContextUsage();
+    }
+
+    private void SubscribeAsyncCommandErrors()
+    {
+        ICommand[] asyncCommands =
+        {
+            LoadSettingsCommand,
+            SaveSettingsCommand,
+            LoadModelCommand,
+            ReloadModelCommand,
+            SendMessageCommand,
+            PurgeCacheCommand,
+            ExportConversationCommand,
+            ImportConversationCommand,
+            RegenerateResponseCommand,
+            MessageEditedCommand,
+            DeleteMessageCommand,
+            AttachPdfCommand,
+            ExportConversationMarkdownCommand
+        };
+
+        foreach (var command in asyncCommands)
+        {
+            if (command is AsyncRelayCommand arc)
+            {
+                arc.ExecutionFailed += OnAsyncCommandExecutionFailed;
+            }
+        }
+    }
+
+    private void OnAsyncCommandExecutionFailed(object? sender, Exception ex)
+    {
+        StatusMessage = $"Operation failed: {ex.Message}";
+        _dialogService.ShowErrorDialog($"An unexpected error occurred: {ex.Message}");
     }
 
     private void OnInspectorPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -578,15 +632,21 @@ public class MainViewModel : ViewModelBase, IDisposable
     {
         if (string.IsNullOrEmpty(modelPath)) return;
 
-        if (ContextSize < 0)
+        if (ContextSize < 128)
         {
-            _dialogService.ShowErrorDialog("Context Size cannot be negative.");
+            _dialogService.ShowErrorDialog("Context Size must be at least 128 tokens.");
             return;
         }
         if (GpuLayerCount < 0)
         {
             _dialogService.ShowErrorDialog("GPU Layer Count cannot be negative.");
             return;
+        }
+        if (MaxTokens >= ContextSize)
+        {
+            _dialogService.ShowMessageDialog(
+                $"Max Tokens ({MaxTokens}) is greater than or equal to Context Size ({ContextSize}). Consider increasing Context Size or lowering Max Tokens to leave room for conversation history.",
+                "Context Budget Warning");
         }
 
         IsModelLoaded = false;
@@ -742,6 +802,7 @@ public class MainViewModel : ViewModelBase, IDisposable
             });
             StatusMessage = $"Document '{doc.FileName}' attached ({detailsLabel}).";
             InvalidateCurrentCache();
+            ScheduleConversationSave();
         }
         else
         {
@@ -760,6 +821,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         try
         {
             _llamaService.InitializeSession(SystemPrompt);
+            ScheduleConversationSave();
             StatusMessage = "Chat cleared";
             UpdateContextUsage();
         }
@@ -810,6 +872,8 @@ public class MainViewModel : ViewModelBase, IDisposable
     {
         if (!_llamaService.IsModelLoaded) return;
 
+        long version = Interlocked.Increment(ref _restoreVersion);
+
         try
         {
             string cachePath = _storageService.GetConversationCachePath(conversation.Id);
@@ -830,6 +894,9 @@ public class MainViewModel : ViewModelBase, IDisposable
                 }
             }
 
+            if (version != Volatile.Read(ref _restoreVersion) || !ReferenceEquals(CurrentConversation, conversation))
+                return;
+
             int limit = _llamaService.IsModelLoaded ? _llamaService.ContextSize : fallbackContextSize;
             if (limit <= 0) limit = AppConstants.DEFAULT_CONTEXT_SIZE;
 
@@ -838,11 +905,20 @@ public class MainViewModel : ViewModelBase, IDisposable
             if (estimatedTokens < (limit - maxTokens - 200) &&
                 conversation.LastUsedModelPath == _llamaService.ModelPath &&
                 !string.IsNullOrEmpty(cachePath) &&
-                File.Exists(cachePath))
+                File.Exists(cachePath) &&
+                _storageService.IsCacheManifestValid(conversation.Id, _llamaService.ModelPath, limit, systemPrompt))
             {
                 try
                 {
-                    await Task.Run(() => _llamaService.LoadState(cachePath, systemPrompt, history));
+                    await Task.Run(() =>
+                    {
+                        if (version != Volatile.Read(ref _restoreVersion)) return;
+                        _llamaService.LoadState(cachePath, systemPrompt, history);
+                    });
+
+                    if (version != Volatile.Read(ref _restoreVersion) || !ReferenceEquals(CurrentConversation, conversation))
+                        return;
+
                     StatusMessage = "Context restored from KV cache (Instant)";
                     UpdateContextUsage();
                     return;
@@ -853,12 +929,24 @@ public class MainViewModel : ViewModelBase, IDisposable
                 }
             }
 
-            await Task.Run(() => _llamaService.RestoreSession(systemPrompt, history));
+            if (version != Volatile.Read(ref _restoreVersion) || !ReferenceEquals(CurrentConversation, conversation))
+                return;
+
+            await Task.Run(() =>
+            {
+                if (version != Volatile.Read(ref _restoreVersion)) return;
+                _llamaService.RestoreSession(systemPrompt, history);
+            });
+
+            if (version != Volatile.Read(ref _restoreVersion) || !ReferenceEquals(CurrentConversation, conversation))
+                return;
+
             StatusMessage = "Context restored from history (Replayed)";
             UpdateContextUsage();
         }
         catch (Exception ex)
         {
+            if (version != Volatile.Read(ref _restoreVersion)) return;
             System.Diagnostics.Debug.WriteLine($"Error restoring context: {ex}");
             StatusMessage = "Context restore error";
         }
@@ -1030,13 +1118,13 @@ public class MainViewModel : ViewModelBase, IDisposable
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
         var generationCts = _cts;
-        bool firstToken = true;
         TPS = 0;
 
         try
         {
             await Task.Run(async () =>
             {
+                bool isFirstChunk = true;
                 var pipeline = new LLama.Sampling.DefaultSamplingPipeline
                 {
                     Temperature = (float)Temperature,
@@ -1070,32 +1158,40 @@ public class MainViewModel : ViewModelBase, IDisposable
                         string chunk = tokenBuffer.ToString();
                         tokenBuffer.Clear();
                         lastFlushTime = now;
+                        bool replacePlaceholder = isFirstChunk;
+                        isFirstChunk = false;
 
                         Application.Current?.Dispatcher?.BeginInvoke(new Action(() =>
                         {
-                            if (firstToken)
+                            if (replacePlaceholder)
                             {
-                                assistantMessage.Text = "";
-                                firstToken = false;
+                                assistantMessage.Text = chunk;
                             }
-                            assistantMessage.Text += chunk;
+                            else
+                            {
+                                assistantMessage.Text += chunk;
+                            }
                             assistantMessage.Metrics = latestMetrics;
                             TPS = latestMetrics.TokensPerSecond;
                         }));
                     }
                 }
 
-                if (tokenBuffer.Length > 0 || firstToken)
+                if (tokenBuffer.Length > 0 || isFirstChunk)
                 {
                     string remaining = tokenBuffer.ToString();
+                    bool replacePlaceholder = isFirstChunk;
+                    isFirstChunk = false;
                     Application.Current?.Dispatcher?.Invoke(() =>
                     {
-                        if (firstToken)
+                        if (replacePlaceholder)
                         {
-                            assistantMessage.Text = "";
-                            firstToken = false;
+                            assistantMessage.Text = remaining;
                         }
-                        assistantMessage.Text += remaining;
+                        else
+                        {
+                            assistantMessage.Text += remaining;
+                        }
                         assistantMessage.Metrics = latestMetrics;
                         TPS = latestMetrics.TokensPerSecond;
                     });
@@ -1107,6 +1203,7 @@ public class MainViewModel : ViewModelBase, IDisposable
                     if (!string.IsNullOrEmpty(cachePath))
                     {
                         _llamaService.SaveState(cachePath);
+                        _storageService.SaveCacheManifest(currentConv.Id, _llamaService.ModelPath, _llamaService.ContextSize, SystemPrompt);
                     }
 
                     Application.Current?.Dispatcher?.Invoke(() =>
@@ -1126,7 +1223,9 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
         catch (OperationCanceledException)
         {
-            assistantMessage.Text += AppConstants.MESSAGE_GENERATION_STOPPED;
+            assistantMessage.Text = assistantMessage.Text == "▍"
+                ? AppConstants.MESSAGE_GENERATION_STOPPED.TrimStart()
+                : assistantMessage.Text + AppConstants.MESSAGE_GENERATION_STOPPED;
             StatusMessage = "Generation stopped";
         }
         catch (Exception ex)
@@ -1142,6 +1241,91 @@ public class MainViewModel : ViewModelBase, IDisposable
             IsGenerating = false;
             LoadingState = AppLoadingState.Idle;
             UpdateContextUsage();
+            ScheduleConversationSave();
+        }
+    }
+
+    /// <summary>
+    /// Schedules a debounced background save of conversations so crashes or
+    /// unexpected process exits do not discard recent chat activity.
+    /// </summary>
+    public void ScheduleConversationSave(TimeSpan? delay = null)
+    {
+        if (_disposed) return;
+
+        CancellationTokenSource nextCts;
+        lock (_autoSaveLock)
+        {
+            _autoSaveCts?.Cancel();
+            _autoSaveCts?.Dispose();
+            nextCts = new CancellationTokenSource();
+            _autoSaveCts = nextCts;
+        }
+
+        var wait = delay ?? TimeSpan.FromMilliseconds(1500);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(wait, nextCts.Token).ConfigureAwait(false);
+                if (!nextCts.IsCancellationRequested && !_disposed)
+                {
+                    await _storageService.SaveConversationsAsync(Conversations).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Auto-save failed: {ex.Message}");
+            }
+        });
+    }
+
+    /// <summary>
+    /// Cancels pending debounced saves and asynchronously flushes settings,
+    /// conversations, and analytics before window close.
+    /// </summary>
+    public async Task SaveAllBeforeCloseAsync()
+    {
+        CancelPendingAutoSave();
+        CancelGeneration();
+
+        try
+        {
+            InferenceSettings.UpdateSettingsFromUI();
+            await _settingsService.SaveSettingsAsync(InferenceSettings.Settings).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Failed to save settings on close: {ex.Message}");
+        }
+
+        try
+        {
+            await _storageService.SaveConversationsAsync(Conversations).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Failed to save conversations on close: {ex.Message}");
+        }
+
+        try
+        {
+            await _analyticsService.SaveAnalyticsAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Failed to save analytics on close: {ex.Message}");
+        }
+    }
+
+    private void CancelPendingAutoSave()
+    {
+        lock (_autoSaveLock)
+        {
+            _autoSaveCts?.Cancel();
+            _autoSaveCts?.Dispose();
+            _autoSaveCts = null;
         }
     }
 
@@ -1174,11 +1358,16 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+
+        CancelPendingAutoSave();
         _speechService.SpeechRecognized -= OnSpeechRecognized;
         Inspector.PropertyChanged -= OnInspectorPropertyChanged;
         InferenceSettings.PropertyChanged -= OnInferenceSettingsPropertyChanged;
         ConversationManager.PropertyChanged -= OnConversationManagerPropertyChanged;
         ConversationManager.CurrentConversationChanged -= OnCurrentConversationChanged;
+        Interlocked.Increment(ref _restoreVersion);
 
         var cts = Interlocked.Exchange(ref _cts, null);
         if (cts != null)
@@ -1189,32 +1378,6 @@ public class MainViewModel : ViewModelBase, IDisposable
         _llamaService.Dispose();
         _speechService.Dispose();
 
-        // Shutdown path: block briefly so the final saves land on disk instead
-        // of being abandoned as fire-and-forget tasks during process exit.
-        try
-        {
-            var saveTask = _storageService.SaveConversationsAsync(Conversations);
-            if (!saveTask.Wait(TimeSpan.FromSeconds(3)))
-            {
-                System.Diagnostics.Debug.WriteLine("Timed out saving conversations on dispose.");
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Failed to save conversations on dispose: {ex.Message}");
-        }
-        try
-        {
-            var analyticsTask = _analyticsService.SaveAnalyticsAsync();
-            if (!analyticsTask.Wait(TimeSpan.FromSeconds(2)))
-            {
-                System.Diagnostics.Debug.WriteLine("Timed out saving analytics on dispose.");
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Failed to save analytics on dispose: {ex.Message}");
-        }
         GC.SuppressFinalize(this);
     }
     #endregion

@@ -15,4 +15,5 @@ public interface IAppPaths
 
     string GetDocumentOffloadPath(string documentId);
     string GetConversationCachePath(string conversationId);
+    string GetConversationCacheManifestPath(string conversationId);
 }

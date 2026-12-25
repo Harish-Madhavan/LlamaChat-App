@@ -17,6 +17,8 @@ public partial class MainWindow : Window
     private readonly MainViewModel _viewModel;
     private INotifyCollectionChanged? _subscribedChatMessages;
     private DateTime _lastAutoScrollUtc = DateTime.MinValue;
+    private bool _isClosingConfirmed;
+    private bool _isShutdownInProgress;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -50,17 +52,34 @@ public partial class MainWindow : Window
         }
     }
 
-    private void MainWindow_Closing(object? sender, CancelEventArgs e)
+    private async void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
-        if (_viewModel.SaveSettingsCommand.CanExecute(null))
+        if (_isClosingConfirmed)
         {
-            _viewModel.SaveSettingsCommand.Execute(null);
+            return;
         }
-        // Unsubscribe handlers to avoid leaks
-        _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
-        SubscribeToChatMessages(null);
 
-        _viewModel.Dispose();
+        e.Cancel = true;
+        if (_isShutdownInProgress)
+        {
+            return;
+        }
+        _isShutdownInProgress = true;
+
+        try
+        {
+            await _viewModel.SaveAllBeforeCloseAsync();
+        }
+        finally
+        {
+            // Unsubscribe handlers to avoid leaks
+            _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            SubscribeToChatMessages(null);
+            _viewModel.Dispose();
+
+            _isClosingConfirmed = true;
+            _ = Dispatcher.BeginInvoke(new Action(Close));
+        }
     }
 
     private void ChatMessages_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)

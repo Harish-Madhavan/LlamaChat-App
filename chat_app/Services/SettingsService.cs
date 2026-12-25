@@ -46,6 +46,7 @@ public class SettingsService : ISettingsService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to load settings from {Path}", path);
+            AtomicFileHelper.BackupCorruptFile(path, _logger);
         }
         finally
         {

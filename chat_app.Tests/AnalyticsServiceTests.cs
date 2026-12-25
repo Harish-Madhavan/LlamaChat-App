@@ -79,4 +79,56 @@ public class AnalyticsServiceTests
         Assert.Equal(writers * perWriter, service.LifetimeTotalRuns);
         Assert.Equal(writers * perWriter * 10, service.LifetimeTotalTokens);
     }
+
+    [Fact]
+    public async Task LoadAnalyticsAsync_CorruptFile_BacksUpAndStartsEmpty()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"analytics_corrupt_{Guid.NewGuid():N}.json");
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, "{{{ broken json");
+            var service = new AnalyticsService(NullLogger<AnalyticsService>.Instance);
+
+            await service.LoadAnalyticsAsync(tempPath);
+
+            Assert.Equal(0, service.LifetimeTotalRuns);
+            Assert.False(File.Exists(tempPath));
+            Assert.Single(Directory.GetFiles(Path.GetTempPath(), $"{Path.GetFileName(tempPath)}.corrupt-*.bak"));
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            foreach (var bak in Directory.GetFiles(Path.GetTempPath(), $"{Path.GetFileName(tempPath)}.corrupt-*.bak"))
+            {
+                File.Delete(bak);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task LoadAnalyticsAsync_EnforcesRetentionCap()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"analytics_cap_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var paths = new AppPaths(tempDir);
+            var entries = new System.Collections.Generic.List<GenerationMetricEntry>();
+            for (int i = 0; i < AnalyticsService.MaxAnalyticsEntries + 25; i++)
+            {
+                entries.Add(new GenerationMetricEntry { ModelName = $"m-{i}", TokenCount = 1, ElapsedSeconds = 1, TokensPerSecond = 1 });
+            }
+            await File.WriteAllTextAsync(paths.AnalyticsFilePath, System.Text.Json.JsonSerializer.Serialize(entries));
+
+            var service = new AnalyticsService(NullLogger<AnalyticsService>.Instance, paths);
+            await service.LoadAnalyticsAsync();
+
+            Assert.Equal(AnalyticsService.MaxAnalyticsEntries, service.LifetimeTotalRuns);
+            Assert.Equal("m-25", service.AnalyticsLogs[0].ModelName);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

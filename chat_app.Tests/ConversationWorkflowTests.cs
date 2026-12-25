@@ -179,4 +179,114 @@ public class ConversationWorkflowTests
         Assert.Equal("my unsent draft", vm.UserInputText);
         Assert.DoesNotContain(oldAnswer, conv.Messages);
     }
+
+    [Fact]
+    public void CloneConversation_ClonesOffloadEvenWhenExtractedTextIsEmpty()
+    {
+        var llamaMock = new Mock<ILLamaService>();
+        var pdfMock = new Mock<IPdfService>();
+        var dialogMock = new Mock<IDialogService>();
+        var ragMock = new Mock<IRagService>();
+        var settingsMock = new Mock<ISettingsService>();
+        var storageMock = new Mock<IConversationStorageService>();
+        var analyticsMock = new Mock<IAnalyticsService>();
+        var speechMock = new Mock<ISpeechService>();
+        var themeMock = new Mock<IThemeService>();
+
+        settingsMock.Setup(s => s.CurrentSettings).Returns(new AppSettings());
+
+        var vm = new MainViewModel(
+            llamaMock.Object, pdfMock.Object, dialogMock.Object, ragMock.Object,
+            settingsMock.Object, storageMock.Object, analyticsMock.Object,
+            speechMock.Object, themeMock.Object);
+
+        var conv = vm.CurrentConversation!;
+        var doc = new AttachedDocument { Id = "source-doc-id", FileName = "loaded.pdf", ExtractedText = string.Empty };
+        conv.AttachedDocuments.Add(doc);
+
+        vm.CloneConversationCommand.Execute(conv);
+
+        var cloned = vm.CurrentConversation!;
+        Assert.Single(cloned.AttachedDocuments);
+        var clonedDoc = cloned.AttachedDocuments[0];
+        storageMock.Verify(s => s.CloneDocumentOffload("source-doc-id", clonedDoc.Id, null), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReloadModel_RejectsContextSizeBelowMinimum()
+    {
+        var (vm, dialogMock, llamaMock) = CreateViewModel();
+        string tempModel = System.IO.Path.GetTempFileName();
+        try
+        {
+            vm.InferenceSettings.Settings.LastModelPath = tempModel;
+            vm.ContextSize = 64;
+
+            await ((AsyncRelayCommand)vm.ReloadModelCommand).ExecuteAsync(null);
+
+            dialogMock.Verify(d => d.ShowErrorDialog(It.Is<string>(m => m.Contains("128")), It.IsAny<string>()), Times.Once);
+            llamaMock.Verify(l => l.LoadModelAsync(It.IsAny<string>(), It.IsAny<LLama.Common.ModelParams>()), Times.Never);
+        }
+        finally
+        {
+            if (System.IO.File.Exists(tempModel)) System.IO.File.Delete(tempModel);
+        }
+    }
+
+    [Fact]
+    public async Task ScheduleConversationSave_DebouncesRapidCalls()
+    {
+        var llamaMock = new Mock<ILLamaService>();
+        var pdfMock = new Mock<IPdfService>();
+        var dialogMock = new Mock<IDialogService>();
+        var ragMock = new Mock<IRagService>();
+        var settingsMock = new Mock<ISettingsService>();
+        var storageMock = new Mock<IConversationStorageService>();
+        var analyticsMock = new Mock<IAnalyticsService>();
+        var speechMock = new Mock<ISpeechService>();
+        var themeMock = new Mock<IThemeService>();
+
+        settingsMock.Setup(s => s.CurrentSettings).Returns(new AppSettings());
+
+        var vm = new MainViewModel(
+            llamaMock.Object, pdfMock.Object, dialogMock.Object, ragMock.Object,
+            settingsMock.Object, storageMock.Object, analyticsMock.Object,
+            speechMock.Object, themeMock.Object);
+
+        vm.ScheduleConversationSave(System.TimeSpan.FromMilliseconds(50));
+        vm.ScheduleConversationSave(System.TimeSpan.FromMilliseconds(50));
+        vm.ScheduleConversationSave(System.TimeSpan.FromMilliseconds(50));
+
+        await Task.Delay(180);
+
+        storageMock.Verify(s => s.SaveConversationsAsync(
+            It.IsAny<IEnumerable<ChatConversation>>(), It.IsAny<string?>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SaveAllBeforeCloseAsync_FlushesSettingsConversationsAndAnalytics()
+    {
+        var llamaMock = new Mock<ILLamaService>();
+        var pdfMock = new Mock<IPdfService>();
+        var dialogMock = new Mock<IDialogService>();
+        var ragMock = new Mock<IRagService>();
+        var settingsMock = new Mock<ISettingsService>();
+        var storageMock = new Mock<IConversationStorageService>();
+        var analyticsMock = new Mock<IAnalyticsService>();
+        var speechMock = new Mock<ISpeechService>();
+        var themeMock = new Mock<IThemeService>();
+
+        settingsMock.Setup(s => s.CurrentSettings).Returns(new AppSettings());
+
+        var vm = new MainViewModel(
+            llamaMock.Object, pdfMock.Object, dialogMock.Object, ragMock.Object,
+            settingsMock.Object, storageMock.Object, analyticsMock.Object,
+            speechMock.Object, themeMock.Object);
+
+        await vm.SaveAllBeforeCloseAsync();
+
+        settingsMock.Verify(s => s.SaveSettingsAsync(It.IsAny<AppSettings>(), It.IsAny<string?>()), Times.Once);
+        storageMock.Verify(s => s.SaveConversationsAsync(It.IsAny<IEnumerable<ChatConversation>>(), It.IsAny<string?>()), Times.Once);
+        analyticsMock.Verify(a => a.SaveAnalyticsAsync(It.IsAny<string?>()), Times.Once);
+    }
 }

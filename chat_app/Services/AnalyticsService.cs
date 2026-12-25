@@ -11,6 +11,7 @@ namespace LlamaChatApp.Services;
 
 public class AnalyticsService : IAnalyticsService
 {
+    public const int MaxAnalyticsEntries = 5000;
     private readonly ILogger<AnalyticsService> _logger;
     private readonly IAppPaths _appPaths;
     private readonly object _sync = new();
@@ -56,15 +57,23 @@ public class AnalyticsService : IAnalyticsService
                     lock (_sync)
                     {
                         _analyticsLogs.Clear();
-                        _analyticsLogs.AddRange(logs);
+                        if (logs.Count > MaxAnalyticsEntries)
+                        {
+                            _analyticsLogs.AddRange(logs.Skip(logs.Count - MaxAnalyticsEntries));
+                        }
+                        else
+                        {
+                            _analyticsLogs.AddRange(logs);
+                        }
                     }
-                    _logger.LogInformation("Loaded {Count} analytics logs from {Path}", logs.Count, path);
+                    _logger.LogInformation("Loaded {Count} analytics logs from {Path}", _analyticsLogs.Count, path);
                 }
             }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to load analytics logs from {Path}", path);
+            AtomicFileHelper.BackupCorruptFile(path, _logger);
         }
         finally
         {
@@ -104,7 +113,14 @@ public class AnalyticsService : IAnalyticsService
             TokensPerSecond = tokensPerSecond
         };
 
-        lock (_sync) { _analyticsLogs.Add(entry); }
+        lock (_sync)
+        {
+            _analyticsLogs.Add(entry);
+            if (_analyticsLogs.Count > MaxAnalyticsEntries)
+            {
+                _analyticsLogs.RemoveRange(0, _analyticsLogs.Count - MaxAnalyticsEntries);
+            }
+        }
         _ = SaveAnalyticsAsync();
     }
 

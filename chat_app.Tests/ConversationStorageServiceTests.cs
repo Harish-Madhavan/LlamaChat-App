@@ -140,4 +140,66 @@ public class ConversationStorageServiceTests
             if (File.Exists(tempPath)) File.Delete(tempPath);
         }
     }
+
+    [Fact]
+    public async Task ExportAndImportConversationJsonAsync_PreservesGenerationMetrics()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"conv_metrics_{Guid.NewGuid():N}.json");
+        try
+        {
+            var service = new ConversationStorageService(NullLogger<ConversationStorageService>.Instance);
+            var conv = new ChatConversation { Title = "Metrics Chat" };
+            conv.Messages.Add(new ChatMessage { Author = AppConstants.ROLE_USER, Text = "Hi" });
+            var reply = new ChatMessage { Author = AppConstants.ROLE_ASSISTANT, Text = "Hello!" };
+            reply.Metrics = new GenerationMetrics
+            {
+                TokenCount = 42,
+                ElapsedTime = TimeSpan.FromSeconds(1.5),
+                TokensPerSecond = 28.0
+            };
+            conv.Messages.Add(reply);
+
+            await service.ExportConversationJsonAsync(conv, tempPath);
+            var imported = await service.ImportConversationJsonAsync(tempPath);
+
+            Assert.NotNull(imported);
+            Assert.False(imported.Messages[0].HasMetrics);
+            Assert.True(imported.Messages[1].HasMetrics);
+            Assert.Equal(42, imported.Messages[1].Metrics.TokenCount);
+            Assert.Equal(1.5, imported.Messages[1].Metrics.ElapsedTime.TotalSeconds, precision: 3);
+            Assert.Equal(28.0, imported.Messages[1].Metrics.TokensPerSecond, precision: 3);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
+    }
+
+    [Fact]
+    public void CacheManifest_ValidatesModelSizeContextAndSystemPrompt()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"cache_manifest_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string modelPath = Path.Combine(tempDir, "model.gguf");
+        File.WriteAllText(modelPath, "fake-weights-v1");
+
+        try
+        {
+            var paths = new AppPaths(tempDir);
+            var service = new ConversationStorageService(NullLogger<ConversationStorageService>.Instance, paths);
+
+            service.SaveCacheManifest("conv1", modelPath, 2048, "System A");
+
+            Assert.True(service.IsCacheManifestValid("conv1", modelPath, 2048, "System A"));
+            Assert.False(service.IsCacheManifestValid("conv1", modelPath, 4096, "System A"));
+            Assert.False(service.IsCacheManifestValid("conv1", modelPath, 2048, "System B"));
+
+            service.InvalidateConversationCache("conv1");
+            Assert.False(service.IsCacheManifestValid("conv1", modelPath, 2048, "System A"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

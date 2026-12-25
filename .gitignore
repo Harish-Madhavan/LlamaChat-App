@@ -6,3 +6,6 @@ obj/
 *.user
 *.suo
 *.sln.docstates
+*.log
+Data/
+*/Data/
