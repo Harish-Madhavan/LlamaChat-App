@@ -40,21 +40,12 @@ public class DialogService : IDialogService
         if (Application.Current == null) return null;
 
         string? result = null;
-        void ShowModal()
+        UiThreadHelper.Run(() =>
         {
             var dialog = new PromptInputWindow(title, label);
             dialog.ShowDialog();
             result = dialog.Result;
-        }
-
-        if (Application.Current.Dispatcher.CheckAccess())
-        {
-            ShowModal();
-        }
-        else
-        {
-            Application.Current.Dispatcher.Invoke(ShowModal);
-        }
+        });
 
         return result;
     }
@@ -64,21 +55,12 @@ public class DialogService : IDialogService
         if (Application.Current == null) return new PdfImportResult(false, true, 1, pageCount);
 
         PdfImportResult result = new PdfImportResult(false, true, 1, pageCount);
-        void ShowModal()
+        UiThreadHelper.Run(() =>
         {
             var dialog = new PdfImportWindow(filePath, pageCount);
             dialog.ShowDialog();
             result = new PdfImportResult(dialog.Success, dialog.ImportAll, dialog.StartPage, dialog.EndPage);
-        }
-
-        if (Application.Current.Dispatcher.CheckAccess())
-        {
-            ShowModal();
-        }
-        else
-        {
-            Application.Current.Dispatcher.Invoke(ShowModal);
-        }
+        });
 
         return result;
     }

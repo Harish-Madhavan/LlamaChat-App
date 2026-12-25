@@ -143,7 +143,7 @@ public class ConversationStorageService : IConversationStorageService
         {
             if (m.Author == AppConstants.ROLE_SYSTEM)
             {
-                if (m.Text.StartsWith("[System Context", StringComparison.OrdinalIgnoreCase))
+                if (ContextHistoryHelper.IsSystemContextText(m.Text))
                     continue;
 
                 sb.AppendLine($"**System:** *{m.Text}*");
@@ -366,7 +366,7 @@ public class ConversationStorageService : IConversationStorageService
             Title = c.Title,
             LastUsedModelPath = c.LastUsedModelPath,
             Messages = c.Messages
-                .Where(m => !m.Text.StartsWith("[System Context", StringComparison.OrdinalIgnoreCase))
+                .Where(m => !ContextHistoryHelper.IsSystemContextText(m.Text))
                 .Select(m => new SavedMessage
                 {
                     Author = m.Author,

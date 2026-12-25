@@ -42,21 +42,12 @@ public class ThemeService : IThemeService
             var uriString = $"pack://application:,,,/{themePath}";
             var newTheme = new ResourceDictionary { Source = new Uri(uriString, UriKind.Absolute) };
 
-            void SwapDicts()
+            UiThreadHelper.Run(() =>
             {
                 if (existingTheme != null) mergedDicts.Remove(existingTheme);
                 mergedDicts.Add(newTheme);
                 _currentTheme = targetTheme;
-            }
-
-            if (Application.Current.Dispatcher.CheckAccess())
-            {
-                SwapDicts();
-            }
-            else
-            {
-                Application.Current.Dispatcher.Invoke(SwapDicts);
-            }
+            });
 
             _logger.LogInformation("Theme switched to {Theme}", _currentTheme);
         }

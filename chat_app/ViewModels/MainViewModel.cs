@@ -188,11 +188,11 @@ public class MainViewModel : ViewModelBase, IDisposable
                     }
                 }
 
-                Application.Current?.Dispatcher?.BeginInvoke(new Action(() =>
+                UiThreadHelper.Post(() =>
                 {
                     _selectedTemplate = "-- Prompt Library --";
                     OnPropertyChanged(nameof(SelectedTemplate));
-                }));
+                });
             }
         }
     }
@@ -723,78 +723,55 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         if (string.IsNullOrEmpty(filename)) return;
 
-        string ext = Path.GetExtension(filename).ToLowerInvariant();
-
-        if (ext == ".pdf")
+        LoadingState = AppLoadingState.Generating;
+        try
         {
-            LoadingState = AppLoadingState.Generating;
-            StatusMessage = "Reading PDF page count...";
-            int pageCount;
-            try
+            if (string.Equals(Path.GetExtension(filename), ".pdf", StringComparison.OrdinalIgnoreCase))
             {
-                pageCount = await _pdfService.GetPageCountAsync(filename);
+                await AttachPdfDocumentAsync(filename);
             }
-            catch (Exception ex)
+            else
             {
-                _dialogService.ShowErrorDialog($"Failed to read PDF page count: {ex.Message}");
-                LoadingState = AppLoadingState.Idle;
-                return;
-            }
-
-            if (pageCount <= 0)
-            {
-                _dialogService.ShowErrorDialog("Selected file has no pages or is invalid.");
-                LoadingState = AppLoadingState.Idle;
-                return;
-            }
-
-            var importResult = _dialogService.ShowPdfImportDialog(filename, pageCount);
-            if (!importResult.Success)
-            {
-                StatusMessage = "PDF import cancelled.";
-                LoadingState = AppLoadingState.Idle;
-                return;
-            }
-
-            LoadingState = AppLoadingState.Generating;
-            StatusMessage = $"Extracting text from PDF (Pages {importResult.StartPage}-{importResult.EndPage})...";
-            try
-            {
-                string text = importResult.ImportAll
-                    ? await _pdfService.ExtractTextAsync(filename)
-                    : await _pdfService.ExtractTextAsync(filename, importResult.StartPage, importResult.EndPage);
-
-                await AttachExtractedTextDocument(filename, text, importResult.ImportAll ? "All Pages" : $"Pages {importResult.StartPage}-{importResult.EndPage}");
-            }
-            catch (Exception ex)
-            {
-                _dialogService.ShowErrorDialog($"Failed to read PDF: {ex.Message}");
-                StatusMessage = "PDF read failed.";
-            }
-            finally
-            {
-                LoadingState = AppLoadingState.Idle;
-            }
-        }
-        else
-        {
-            LoadingState = AppLoadingState.Generating;
-            StatusMessage = $"Reading {Path.GetFileName(filename)}...";
-            try
-            {
+                StatusMessage = $"Reading {Path.GetFileName(filename)}...";
                 string text = await _ragService.ExtractDocumentTextAsync(filename);
                 await AttachExtractedTextDocument(filename, text, $"{text.Length} chars");
             }
-            catch (Exception ex)
-            {
-                _dialogService.ShowErrorDialog($"Failed to read file: {ex.Message}");
-                StatusMessage = "File read failed.";
-            }
-            finally
-            {
-                LoadingState = AppLoadingState.Idle;
-            }
         }
+        catch (Exception ex)
+        {
+            _dialogService.ShowErrorDialog($"Failed to read file: {ex.Message}");
+            StatusMessage = "File read failed.";
+        }
+        finally
+        {
+            LoadingState = AppLoadingState.Idle;
+        }
+    }
+
+    private async Task AttachPdfDocumentAsync(string filename)
+    {
+        StatusMessage = "Reading PDF page count...";
+        int pageCount = await _pdfService.GetPageCountAsync(filename);
+        if (pageCount <= 0)
+        {
+            _dialogService.ShowErrorDialog("Selected file has no pages or is invalid.");
+            return;
+        }
+
+        var importResult = _dialogService.ShowPdfImportDialog(filename, pageCount);
+        if (!importResult.Success)
+        {
+            StatusMessage = "PDF import cancelled.";
+            return;
+        }
+
+        StatusMessage = $"Extracting text from PDF (Pages {importResult.StartPage}-{importResult.EndPage})...";
+        string text = importResult.ImportAll
+            ? await _pdfService.ExtractTextAsync(filename)
+            : await _pdfService.ExtractTextAsync(filename, importResult.StartPage, importResult.EndPage);
+
+        string label = importResult.ImportAll ? "All Pages" : $"Pages {importResult.StartPage}-{importResult.EndPage}";
+        await AttachExtractedTextDocument(filename, text, label);
     }
 
     private async Task AttachExtractedTextDocument(string filename, string text, string detailsLabel)
@@ -974,40 +951,14 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     private IEnumerable<(string Author, string Text)> GetPrunedHistory(ChatConversation conversation, int newPromptTokens = 0)
     {
-        var history = new List<(string Author, string Text)>();
-        if (conversation == null) return history;
-
         int limit = _llamaService.IsModelLoaded ? _llamaService.ContextSize : ContextSize;
-        if (limit <= 0) limit = AppConstants.DEFAULT_CONTEXT_SIZE;
-
-        int systemPromptTokens = _llamaService.CountTokens(SystemPrompt);
-        int maxAllowedTokens = limit - MaxTokens - 200;
-        if (maxAllowedTokens < 150) maxAllowedTokens = 150;
-
-        int currentTotal = systemPromptTokens + newPromptTokens;
-
-        var lastRagContextMsg = conversation.Messages
-            .LastOrDefault(m => m.Author == AppConstants.ROLE_SYSTEM && m.Text.StartsWith("[System Context", StringComparison.OrdinalIgnoreCase));
-
-        var messages = conversation.Messages
-            .Where(m => m.Author == AppConstants.ROLE_USER ||
-                        m.Author == AppConstants.ROLE_ASSISTANT ||
-                        m == lastRagContextMsg)
-            .ToList();
-
-        for (int i = messages.Count - 1; i >= 0; i--)
-        {
-            var m = messages[i];
-            int tokens = _llamaService.CountTokens(m.Text);
-            if (currentTotal + tokens > maxAllowedTokens)
-            {
-                break;
-            }
-            history.Insert(0, (m.Author, m.Text));
-            currentTotal += tokens;
-        }
-
-        return history;
+        return ContextHistoryHelper.PruneHistory(
+            conversation,
+            SystemPrompt,
+            limit,
+            MaxTokens,
+            newPromptTokens,
+            _llamaService.CountTokens);
     }
 
     public void UpdateContextUsage()
@@ -1021,46 +972,20 @@ public class MainViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        int count = _llamaService.CountTokens(SystemPrompt);
-        if (CurrentConversation != null)
-        {
-            foreach (var m in CurrentConversation.Messages)
-            {
-                if (m.Author == AppConstants.ROLE_USER ||
-                    m.Author == AppConstants.ROLE_ASSISTANT ||
-                    (m.Author == AppConstants.ROLE_SYSTEM && m.Text.StartsWith("[System Context", StringComparison.OrdinalIgnoreCase)))
-                {
-                    count += _llamaService.CountTokens(m.Text);
-                }
-            }
-        }
+        int count = ContextHistoryHelper.EstimateTotalTokens(
+            CurrentConversation?.Messages,
+            SystemPrompt,
+            _llamaService.CountTokens);
 
-        string usageText = $"{count} / {limit}";
-        var level = count > limit * 0.9
-            ? ContextUsageLevel.Critical
-            : count > limit * 0.7
-                ? ContextUsageLevel.Warning
-                : ContextUsageLevel.Normal;
-
-        SetContextUsageUI(usageText, level);
+        SetContextUsageUI($"{count} / {limit}", ContextHistoryHelper.GetUsageLevel(count, limit));
     }
 
-    private void SetContextUsageUI(string text, ContextUsageLevel level)
-    {
-        if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
-        {
-            Application.Current.Dispatcher.Invoke(() =>
-            {
-                ContextUsageString = text;
-                ContextUsageLevel = level;
-            });
-        }
-        else
+    private void SetContextUsageUI(string text, ContextUsageLevel level) =>
+        UiThreadHelper.Run(() =>
         {
             ContextUsageString = text;
             ContextUsageLevel = level;
-        }
-    }
+        });
 
     private async Task HandleUserPrompt(string? promptOverride = null, bool forceRestoreContext = false)
     {
@@ -1106,8 +1031,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         {
             string expectedSystemText = $"[System Context from Documents]\n{contextText}";
             var existingContextMsgs = ChatMessages
-                .Where(m => m.Author == AppConstants.ROLE_SYSTEM &&
-                            m.Text.StartsWith("[System Context", StringComparison.OrdinalIgnoreCase))
+                .Where(ContextHistoryHelper.IsSystemContextMessage)
                 .ToList();
 
             bool contextChanged = existingContextMsgs.Count != 1 ||
@@ -1199,19 +1123,12 @@ public class MainViewModel : ViewModelBase, IDisposable
                         bool replacePlaceholder = isFirstChunk;
                         isFirstChunk = false;
 
-                        Application.Current?.Dispatcher?.BeginInvoke(new Action(() =>
+                        UiThreadHelper.Post(() =>
                         {
-                            if (replacePlaceholder)
-                            {
-                                assistantMessage.Text = chunk;
-                            }
-                            else
-                            {
-                                assistantMessage.Text += chunk;
-                            }
+                            assistantMessage.Text = replacePlaceholder ? chunk : assistantMessage.Text + chunk;
                             assistantMessage.Metrics = latestMetrics;
                             TPS = latestMetrics.TokensPerSecond;
-                        }));
+                        });
                     }
                 }
 
@@ -1220,16 +1137,9 @@ public class MainViewModel : ViewModelBase, IDisposable
                     string remaining = tokenBuffer.ToString();
                     bool replacePlaceholder = isFirstChunk;
                     isFirstChunk = false;
-                    Application.Current?.Dispatcher?.Invoke(() =>
+                    UiThreadHelper.Run(() =>
                     {
-                        if (replacePlaceholder)
-                        {
-                            assistantMessage.Text = remaining;
-                        }
-                        else
-                        {
-                            assistantMessage.Text += remaining;
-                        }
+                        assistantMessage.Text = replacePlaceholder ? remaining : assistantMessage.Text + remaining;
                         assistantMessage.Metrics = latestMetrics;
                         TPS = latestMetrics.TokensPerSecond;
                     });
@@ -1244,7 +1154,7 @@ public class MainViewModel : ViewModelBase, IDisposable
                         _storageService.SaveCacheManifest(currentConv.Id, _llamaService.ModelPath, _llamaService.ContextSize, SystemPrompt ?? string.Empty);
                     }
 
-                    Application.Current?.Dispatcher?.Invoke(() =>
+                    UiThreadHelper.Run(() =>
                     {
                         currentConv.LastUsedModelPath = _llamaService.ModelPath;
                         UpdateContextUsage();
@@ -1379,29 +1289,20 @@ public class MainViewModel : ViewModelBase, IDisposable
         catch (InvalidOperationException) { }
     }
 
-    private void OnDictationStateChanged(object? sender, bool isDictating)
-    {
-        Application.Current?.Dispatcher?.Invoke(() =>
+    private void OnDictationStateChanged(object? sender, bool isDictating) =>
+        UiThreadHelper.Run(() =>
         {
             OnPropertyChanged(nameof(IsDictating));
             StatusMessage = isDictating ? "Listening... Speak now." : "Dictation stopped.";
         });
-    }
 
-    private void OnSpeechRecognized(object? sender, string text)
-    {
-        Application.Current?.Dispatcher?.Invoke(() =>
+    private void OnSpeechRecognized(object? sender, string text) =>
+        UiThreadHelper.Run(() =>
         {
-            if (string.IsNullOrWhiteSpace(UserInputText))
-            {
-                UserInputText = text;
-            }
-            else
-            {
-                UserInputText = UserInputText.TrimEnd() + " " + text;
-            }
+            UserInputText = string.IsNullOrWhiteSpace(UserInputText)
+                ? text
+                : UserInputText.TrimEnd() + " " + text;
         });
-    }
 
     public void Dispose()
     {
